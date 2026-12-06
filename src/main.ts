@@ -1,6 +1,7 @@
 import './styles.css';
 import type { User } from '@supabase/supabase-js';
 import {
+  ARENAS,
   CharacterDef,
   GameMode,
   MapChoice,
@@ -10,7 +11,7 @@ import {
 } from './game/constants';
 import { BombSquadEngine, HudSnapshot, MatchResult } from './game/engine';
 import { sound } from './game/audio';
-import { getLang, setLang, t } from './i18n/mm';
+import { getLang, Lang, setLang, t } from './i18n/mm';
 import {
   BombSquadProgress,
   fetchLeaderboard,
@@ -29,7 +30,6 @@ import {
 import { MultiplayerRoomService, RoomPeer } from './services/multiplayer';
 
 // ===== DOM References =====
-const topBar = document.querySelector('.top-bar') as HTMLElement;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const popupLayer = document.getElementById('popup-layer') as HTMLDivElement;
 const menuOverlay = document.getElementById('menu-overlay') as HTMLElement;
@@ -57,22 +57,43 @@ const touchControls = document.getElementById('touch-controls') as HTMLDivElemen
 const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
 const joystickKnob = document.getElementById('joystick-knob') as HTMLDivElement;
 
+// Rotate-to-landscape refs
+const btnRotateFs = document.getElementById('btn-rotate-fs') as HTMLButtonElement;
+const btnRotateDismiss = document.getElementById('btn-rotate-dismiss') as HTMLButtonElement;
+
+// Top bar & lobby dock refs
+const ticketsBadge = document.getElementById('tickets-badge') as HTMLButtonElement;
 const ticketsCount = document.getElementById('tickets-count') as HTMLElement;
-const btnMp = document.getElementById('btn-mp') as HTMLButtonElement;
-const mpBtnLabel = document.getElementById('mp-btn-label') as HTMLSpanElement;
-const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
-const btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
+const shopTicketsCount = document.getElementById('shop-tickets-count') as HTMLElement;
+const btnAuth = document.getElementById('btn-auth') as HTMLButtonElement;
+const authBtnLabel = document.getElementById('auth-btn-label') as HTMLSpanElement;
+const btnLeaderboard = document.getElementById('btn-leaderboard') as HTMLButtonElement;
+const btnSettings = document.getElementById('btn-settings') as HTMLButtonElement;
 const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
 const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 const btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
-const btnLeaderboard = document.getElementById('btn-leaderboard') as HTMLButtonElement;
-const btnHelp = document.getElementById('btn-help') as HTMLButtonElement;
-const btnAuth = document.getElementById('btn-auth') as HTMLButtonElement;
-const authBtnLabel = document.getElementById('auth-btn-label') as HTMLSpanElement;
-const btnMobileSettings = document.getElementById('btn-mobile-settings') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
+
+// Arcade Lobby Plinth & Rail refs
+const btnOpenFighters = document.getElementById('btn-open-fighters') as HTMLButtonElement;
+const fighterUnlockedCount = document.getElementById('fighter-unlocked-count') as HTMLSpanElement;
+const lobbyCharSwatch = document.getElementById('lobby-char-swatch') as HTMLDivElement;
+const lobbyCharName = document.getElementById('lobby-char-name') as HTMLElement;
+
+const btnMp = document.getElementById('btn-mp') as HTMLButtonElement;
+const mpBtnLabel = document.getElementById('mp-btn-label') as HTMLElement;
 const btnLocal2P = document.getElementById('btn-local-2p') as HTMLButtonElement;
+const local2PState = document.getElementById('local-2p-state') as HTMLSpanElement;
+
+const btnOpenModes = document.getElementById('btn-open-modes') as HTMLButtonElement;
+const lobbyModeEmoji = document.getElementById('lobby-mode-emoji') as HTMLDivElement;
+const lobbyModeName = document.getElementById('lobby-mode-name') as HTMLElement;
+const lobbyArenaTag = document.getElementById('lobby-arena-tag') as HTMLSpanElement;
+const lobbyPresetStepper = document.getElementById('lobby-preset-stepper') as HTMLDivElement;
+const btnPresetPrev = document.getElementById('btn-preset-prev') as HTMLButtonElement;
+const btnPresetNext = document.getElementById('btn-preset-next') as HTMLButtonElement;
+const lobbyPresetLabel = document.getElementById('lobby-preset-label') as HTMLSpanElement;
 
 const modeSelector = document.getElementById('mode-selector') as HTMLDivElement;
 const presetRow = document.getElementById('preset-row') as HTMLDivElement;
@@ -82,12 +103,23 @@ const charSelector = document.getElementById('char-selector') as HTMLDivElement;
 const menuAccountStatus = document.getElementById('menu-account-status') as HTMLSpanElement;
 
 // Native <dialog> elements (Modern Web Guidance)
+const modeDialog = document.getElementById('mode-dialog') as HTMLDialogElement;
+const fighterDialog = document.getElementById('fighter-dialog') as HTMLDialogElement;
+const settingsDialog = document.getElementById('settings-dialog') as HTMLDialogElement;
 const authDialog = document.getElementById('auth-dialog') as HTMLDialogElement;
 const leaderboardDialog = document.getElementById('leaderboard-dialog') as HTMLDialogElement;
 const helpDialog = document.getElementById('help-dialog') as HTMLDialogElement;
 const pauseDialog = document.getElementById('pause-dialog') as HTMLDialogElement;
 const resultDialog = document.getElementById('result-dialog') as HTMLDialogElement;
 const mpDialog = document.getElementById('mp-dialog') as HTMLDialogElement;
+
+// Settings dialog controls
+const setLangGroup = document.getElementById('set-lang-group') as HTMLDivElement;
+const setQualityGroup = document.getElementById('set-quality-group') as HTMLDivElement;
+const setMusicGroup = document.getElementById('set-music-group') as HTMLDivElement;
+const setSfxGroup = document.getElementById('set-sfx-group') as HTMLDivElement;
+const btnHelp = document.getElementById('btn-help') as HTMLButtonElement;
+const btnSettingsFs = document.getElementById('btn-settings-fs') as HTMLButtonElement;
 
 // Auth dialog inner refs
 const authLoggedOut = document.getElementById('auth-logged-out') as HTMLDivElement;
@@ -141,6 +173,35 @@ const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElem
 const btnResultLb = document.getElementById('btn-result-lb') as HTMLButtonElement;
 const btnResultMenu = document.getElementById('btn-result-menu') as HTMLButtonElement;
 
+// ===== Mode & Preset Metadata =====
+const MODE_META: Record<GameMode, { emoji: string; nameKey: string }> = {
+  onslaught: { emoji: '🔥', nameKey: 'modeOnslaught' },
+  last_stand: { emoji: '⚡', nameKey: 'modeLastStand' },
+  meteor_shower: { emoji: '☄️', nameKey: 'modeMeteor' },
+  king_of_the_hill: { emoji: '🚩', nameKey: 'modeKoth' },
+  ffa: { emoji: '⚔️', nameKey: 'modeFfa' },
+  ctf: { emoji: '🏁', nameKey: 'modeCtf' },
+  football: { emoji: '🏈', nameKey: 'modeFootball' },
+};
+
+const PRESET_ORDER: OnslaughtPreset[] = ['training', 'rookie', 'pro', 'uber', 'endless'];
+const PRESET_KEY: Record<OnslaughtPreset, string> = {
+  training: 'presetTraining',
+  rookie: 'presetRookie',
+  pro: 'presetPro',
+  uber: 'presetUber',
+  endless: 'presetEndless',
+};
+
+const ARENA_EMOJI: Record<string, string> = {
+  doom_shroom: '🍄',
+  courtyard: '🏰',
+  rampage: '🌋',
+  bridgit: '🌉',
+  lake_frigid: '❄️',
+  football_stadium: '🏟️',
+};
+
 // ===== App State =====
 let selectedMode: GameMode = 'onslaught';
 let selectedPreset: OnslaughtPreset = 'training';
@@ -170,6 +231,43 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
     });
   });
 }
+
+// ===== Phone Landscape + Fullscreen Helper (mmshare.top style) =====
+async function enterLandscapeFullscreen(): Promise<void> {
+  sound.unlock();
+  try {
+    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+    }
+  } catch {
+    // Some mobile browsers (e.g. iOS Safari) disallow requestFullscreen
+  }
+  try {
+    const ori = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    await ori?.lock?.('landscape');
+  } catch {
+    // Orientation lock may require installed PWA or Android Chrome fullscreen
+  }
+}
+
+btnRotateFs.addEventListener('click', async () => {
+  await enterLandscapeFullscreen();
+  // If browser couldn't rotate programmatically, don't trap the player forever
+  if (window.innerHeight > window.innerWidth) {
+    document.body.classList.add('allow-portrait');
+  }
+});
+
+btnRotateDismiss.addEventListener('click', () => {
+  sound.unlock();
+  document.body.classList.add('allow-portrait');
+});
+
+window.addEventListener('orientationchange', () => {
+  window.setTimeout(() => engine.resize(), 180);
+});
 
 // ===== Online Multiplayer Service =====
 const mp = new MultiplayerRoomService({
@@ -207,7 +305,58 @@ const engine = new BombSquadEngine(canvas, {
 });
 
 function updateTicketsUi(): void {
-  ticketsCount.textContent = progress.tickets.toLocaleString();
+  const formatted = progress.tickets.toLocaleString();
+  ticketsCount.textContent = formatted;
+  shopTicketsCount.textContent = formatted;
+}
+
+function updateLobbyCharacterRail(): void {
+  const hex = `#${selectedChar.color.toString(16).padStart(6, '0')}`;
+  const hi = `#${selectedChar.highlight.toString(16).padStart(6, '0')}`;
+  lobbyCharSwatch.style.background = `linear-gradient(135deg, ${hex}, ${hi})`;
+  lobbyCharSwatch.textContent = selectedChar.emoji;
+  lobbyCharName.textContent = getLang() === 'my' ? selectedChar.nameMm : selectedChar.name;
+  const unlockedNum = PLAYABLE_CHARACTERS.filter(isCharUnlocked).length;
+  fighterUnlockedCount.textContent = `${unlockedNum}/${PLAYABLE_CHARACTERS.length}`;
+}
+
+function getEffectiveArenaId(): string {
+  if (selectedMap !== 'auto') return selectedMap;
+  if (selectedMode === 'last_stand' || selectedMode === 'meteor_shower') return 'rampage';
+  if (selectedMode === 'king_of_the_hill') return 'doom_shroom';
+  if (selectedMode === 'ffa' || selectedMode === 'ctf') return 'bridgit';
+  if (selectedMode === 'football') return 'football_stadium';
+  if (selectedPreset === 'rookie' || selectedPreset === 'uber') return 'courtyard';
+  return 'doom_shroom';
+}
+
+function syncModeSelectorUi(): void {
+  modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((c) => {
+    c.classList.toggle('active', c.dataset.mode === selectedMode);
+  });
+  presetSelector.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.preset === selectedPreset);
+  });
+  mapSelector.querySelectorAll<HTMLButtonElement>('.arena-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.map === selectedMap);
+  });
+
+  const isOnslaught = selectedMode === 'onslaught';
+  presetRow.classList.toggle('hidden', !isOnslaught);
+  lobbyPresetStepper.classList.toggle('hidden', !isOnslaught);
+
+  // Update Bottom-Left Arcade Plinth
+  const meta = MODE_META[selectedMode];
+  btnOpenModes.dataset.modeTheme = selectedMode;
+  lobbyModeEmoji.textContent = meta.emoji;
+  lobbyModeName.textContent = t(meta.nameKey);
+  lobbyPresetLabel.textContent = t(PRESET_KEY[selectedPreset]);
+
+  const arenaId = getEffectiveArenaId();
+  const arenaDef = ARENAS[arenaId as keyof typeof ARENAS];
+  const arenaEmoji = ARENA_EMOJI[arenaId] ?? '🗺️';
+  const arenaLabel = arenaDef ? (getLang() === 'my' ? arenaDef.nameMm : arenaDef.nameEn) : arenaId;
+  lobbyArenaTag.textContent = `${arenaEmoji} ${arenaLabel}`;
 }
 
 function pushKillFeed(text: string): void {
@@ -242,7 +391,6 @@ function renderHud(hud: HudSnapshot): void {
   hudBombIcon.textContent = hud.bombIcon;
   hudBombInfo.textContent = hud.bombInfo;
 
-  // Active Boss HP Bar
   if (hud.boss) {
     bossBar.classList.remove('hidden');
     bossNameEl.textContent = `👑 ${hud.boss.name}`;
@@ -252,7 +400,6 @@ function renderHud(hud: HudSnapshot): void {
     bossBar.classList.add('hidden');
   }
 
-  // Active Powerup Buff Chips
   buffBar.innerHTML = '';
   for (const b of hud.buffs) {
     const chip = document.createElement('div');
@@ -291,7 +438,6 @@ async function handleMatchEnd(result: MatchResult): Promise<void> {
   touchControls.classList.add('hidden');
   emoteBar.classList.add('hidden');
 
-  // Award Tickets progression (BombSquad style)
   const earnedTickets = Math.max(10, result.kills * 5 + result.wave * 8 + (result.victory ? 50 : 10));
   progress = {
     ...progress,
@@ -372,6 +518,7 @@ function renderCharacterGrid(): void {
       if (unlocked) {
         selectedChar = ch;
         renderCharacterGrid();
+        updateLobbyCharacterRail();
         if (mp.isConnected()) void mp.updateCharacter(ch.id);
         return;
       }
@@ -389,6 +536,7 @@ function renderCharacterGrid(): void {
       selectedChar = ch;
       updateTicketsUi();
       renderCharacterGrid();
+      updateLobbyCharacterRail();
       void saveBombSquadProgress(currentUser, progress);
       if (mp.isConnected()) void mp.updateCharacter(ch.id);
       sound.playWaveHorn(true);
@@ -396,30 +544,18 @@ function renderCharacterGrid(): void {
     });
     charSelector.appendChild(btn);
   }
-}
-
-function syncModeSelectorUi(): void {
-  modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((c) => {
-    c.classList.toggle('active', c.dataset.mode === selectedMode);
-  });
-  presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((p) => {
-    p.classList.toggle('active', p.dataset.preset === selectedPreset);
-  });
-  mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((p) => {
-    p.classList.toggle('active', p.dataset.map === selectedMap);
-  });
-  presetRow.classList.toggle('hidden', selectedMode !== 'onslaught');
+  updateLobbyCharacterRail();
 }
 
 // ===== Match Lifecycle Controls =====
 function launchCurrentSelection(): void {
-  topBar.classList.remove('mobile-menu-open');
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
-  if (resultDialog.open) resultDialog.close();
-  if (pauseDialog.open) pauseDialog.close();
-  if (mpDialog.open) mpDialog.close();
+  [resultDialog, pauseDialog, mpDialog, modeDialog, fighterDialog, settingsDialog].forEach((d) => {
+    if (d.open) d.close();
+  });
+
   menuOverlay.classList.add('hidden');
   document.body.classList.add('playing');
   hudStats.classList.remove('hidden');
@@ -431,6 +567,16 @@ function launchCurrentSelection(): void {
     'ontouchstart' in window ||
     navigator.maxTouchPoints > 0;
   touchControls.classList.toggle('hidden', !isTouchDevice);
+
+  if (isTouchDevice) {
+    try {
+      const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      void ori?.lock?.('landscape')?.catch(() => {});
+    } catch {
+      // ignore
+    }
+  }
+
   killFeed.innerHTML = '';
   buffBar.innerHTML = '';
   bossBar.classList.add('hidden');
@@ -455,7 +601,15 @@ function showMainMenu(): void {
   engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
 }
 
-// ===== Mode, Preset, Map & 2P Selectors =====
+// ===== Lobby Dialog Openers & Selectors =====
+btnOpenModes.addEventListener('click', () => modeDialog.showModal());
+btnOpenFighters.addEventListener('click', () => fighterDialog.showModal());
+ticketsBadge.addEventListener('click', () => fighterDialog.showModal());
+btnSettings.addEventListener('click', () => {
+  syncSettingsDialogUi();
+  settingsDialog.showModal();
+});
+
 modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) => {
   card.addEventListener('click', () => {
     selectedMode = card.dataset.mode as GameMode;
@@ -464,7 +618,7 @@ modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) =>
   });
 });
 
-presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) => {
+presetSelector.querySelectorAll<HTMLButtonElement>('.seg-pill').forEach((pill) => {
   pill.addEventListener('click', () => {
     selectedPreset = pill.dataset.preset as OnslaughtPreset;
     syncModeSelectorUi();
@@ -472,7 +626,21 @@ presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill
   });
 });
 
-mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) => {
+btnPresetPrev.addEventListener('click', () => {
+  const idx = PRESET_ORDER.indexOf(selectedPreset);
+  selectedPreset = PRESET_ORDER[(idx - 1 + PRESET_ORDER.length) % PRESET_ORDER.length];
+  syncModeSelectorUi();
+  engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
+});
+
+btnPresetNext.addEventListener('click', () => {
+  const idx = PRESET_ORDER.indexOf(selectedPreset);
+  selectedPreset = PRESET_ORDER[(idx + 1) % PRESET_ORDER.length];
+  syncModeSelectorUi();
+  engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
+});
+
+mapSelector.querySelectorAll<HTMLButtonElement>('.arena-pill').forEach((pill) => {
   pill.addEventListener('click', () => {
     selectedMap = pill.dataset.map as MapChoice;
     syncModeSelectorUi();
@@ -483,6 +651,7 @@ mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) =
 btnLocal2P.addEventListener('click', () => {
   local2P = !local2P;
   btnLocal2P.classList.toggle('active', local2P);
+  local2PState.textContent = local2P ? 'ON' : 'OFF';
 });
 
 btnPlay.addEventListener('click', launchCurrentSelection);
@@ -491,6 +660,91 @@ btnResultMenu.addEventListener('click', showMainMenu);
 btnResultLb.addEventListener('click', () => {
   if (resultDialog.open) resultDialog.close();
   openLeaderboard(selectedMode);
+});
+
+// ===== Segmented Arcade Settings (mmshare.top style) =====
+function syncSettingsDialogUi(): void {
+  const lang = getLang();
+  setLangGroup.querySelectorAll<HTMLButtonElement>('[data-set-lang]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.setLang === lang);
+  });
+  const q = engine.getQuality();
+  setQualityGroup.querySelectorAll<HTMLButtonElement>('[data-set-quality]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.setQuality === q);
+  });
+  setMusicGroup.querySelectorAll<HTMLButtonElement>('[data-set-music]').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.setMusic === 'on') === sound.musicEnabled);
+  });
+  setSfxGroup.querySelectorAll<HTMLButtonElement>('[data-set-sfx]').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.setSfx === 'on') === sound.sfxEnabled);
+  });
+  btnMusic.textContent = sound.musicEnabled ? '🎵' : '🔕';
+  btnSound.textContent = sound.sfxEnabled ? '🔊' : '🔇';
+}
+
+setLangGroup.querySelectorAll<HTMLButtonElement>('[data-set-lang]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const next = btn.dataset.setLang as Lang;
+    setLang(next);
+    renderCharacterGrid();
+    syncModeSelectorUi();
+    refreshAccountLabels();
+    renderMpPeers(mp.getPeers());
+    syncSettingsDialogUi();
+  });
+});
+
+setQualityGroup.querySelectorAll<HTMLButtonElement>('[data-set-quality]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    engine.setQuality(btn.dataset.setQuality as QualityTier);
+    syncSettingsDialogUi();
+  });
+});
+
+setMusicGroup.querySelectorAll<HTMLButtonElement>('[data-set-music]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.unlock();
+    sound.setMusicEnabled(btn.dataset.setMusic === 'on');
+    syncSettingsDialogUi();
+  });
+});
+
+setSfxGroup.querySelectorAll<HTMLButtonElement>('[data-set-sfx]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    sound.sfxEnabled = btn.dataset.setSfx === 'on';
+    syncSettingsDialogUi();
+  });
+});
+
+btnMusic.addEventListener('click', () => {
+  sound.unlock();
+  sound.setMusicEnabled(!sound.musicEnabled);
+  syncSettingsDialogUi();
+});
+
+btnSound.addEventListener('click', () => {
+  sound.sfxEnabled = !sound.sfxEnabled;
+  syncSettingsDialogUi();
+});
+
+function toggleFullscreen(): void {
+  if (!document.fullscreenElement) {
+    void enterLandscapeFullscreen();
+  } else {
+    void document.exitFullscreen?.();
+  }
+}
+
+btnFullscreen.addEventListener('click', toggleFullscreen);
+btnSettingsFs.addEventListener('click', toggleFullscreen);
+
+btnHelp.addEventListener('click', () => {
+  if (settingsDialog.open) settingsDialog.close();
+  if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
+  helpDialog.showModal();
+});
+helpDialog.addEventListener('close', () => {
+  if (engine.isPlaying() && engine.isPaused() && !pauseDialog.open) engine.setPaused(false);
 });
 
 // ===== Online Multiplayer UI =====
@@ -528,7 +782,6 @@ function renderMpPeers(peers: RoomPeer[]): void {
 }
 
 btnMp.addEventListener('click', () => {
-  topBar.classList.remove('mobile-menu-open');
   mpStatusMsg.textContent = '';
   if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
   mpDialog.showModal();
@@ -604,7 +857,7 @@ emoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((btn) => {
   });
 });
 
-// Pause handling
+// ===== Pause Handling =====
 function togglePause(): void {
   if (!engine.isPlaying()) return;
   if (engine.isPaused()) {
@@ -636,7 +889,8 @@ window.addEventListener('keydown', (e) => {
     !authDialog.open &&
     !leaderboardDialog.open &&
     !helpDialog.open &&
-    !mpDialog.open
+    !mpDialog.open &&
+    !settingsDialog.open
   ) {
     if (!pauseDialog.open) {
       e.preventDefault();
@@ -645,68 +899,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Mobile Settings Drawer Toggle
-btnMobileSettings.addEventListener('click', (e) => {
-  e.stopPropagation();
-  topBar.classList.toggle('mobile-menu-open');
-});
-document.addEventListener('click', (e) => {
-  if (!topBar.contains(e.target as Node)) {
-    topBar.classList.remove('mobile-menu-open');
-  }
-});
-
-// Language, Quality, Music, Sound & Fullscreen Toggles
-btnLang.addEventListener('click', () => {
-  const next = getLang() === 'my' ? 'en' : 'my';
-  setLang(next);
-  btnLang.textContent = next === 'my' ? 'မြန်မာ' : 'EN';
-  renderCharacterGrid();
-  refreshAccountLabels();
-  renderMpPeers(mp.getPeers());
-});
-
-const qualityCycle: QualityTier[] = ['high', 'medium', 'low'];
-const qualityLabels: Record<QualityTier, string> = { high: 'HD', medium: 'MD', low: 'LD' };
-btnQuality.addEventListener('click', () => {
-  const idx = qualityCycle.indexOf(engine.getQuality());
-  const next = qualityCycle[(idx + 1) % qualityCycle.length];
-  engine.setQuality(next);
-  btnQuality.textContent = qualityLabels[next];
-});
-
-btnMusic.addEventListener('click', () => {
-  sound.unlock();
-  sound.setMusicEnabled(!sound.musicEnabled);
-  btnMusic.textContent = sound.musicEnabled ? '🎵' : '🔕';
-});
-
-btnSound.addEventListener('click', () => {
-  sound.sfxEnabled = !sound.sfxEnabled;
-  btnSound.textContent = sound.sfxEnabled ? '🔊' : '🔇';
-});
-
-btnFullscreen.addEventListener('click', () => {
-  topBar.classList.remove('mobile-menu-open');
-  if (!document.fullscreenElement) {
-    void document.documentElement.requestFullscreen?.();
-  } else {
-    void document.exitFullscreen?.();
-  }
-});
-
-btnHelp.addEventListener('click', () => {
-  topBar.classList.remove('mobile-menu-open');
-  if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
-  helpDialog.showModal();
-});
-helpDialog.addEventListener('close', () => {
-  if (engine.isPlaying() && engine.isPaused() && !pauseDialog.open) engine.setPaused(false);
-});
-
 // ===== Mobile Virtual Joystick & Action Pad =====
 let joyPointerId: number | null = null;
-const JOY_MAX = 42;
+const JOY_MAX = 40;
 
 function updateJoystickFromEvent(e: PointerEvent): void {
   const rect = joystickZone.getBoundingClientRect();
@@ -764,7 +959,7 @@ document.querySelectorAll<HTMLButtonElement>('.act-btn').forEach((btn) => {
 function refreshAccountLabels(): void {
   if (currentUser) {
     authBtnLabel.textContent = currentDisplayName;
-    menuAccountStatus.textContent = `${t('loggedInAs')} ${currentDisplayName} (${currentUser.email ?? ''})`;
+    menuAccountStatus.textContent = `${t('loggedInAs')} ${currentDisplayName}`;
     authLoggedOut.classList.add('hidden');
     authLoggedIn.classList.remove('hidden');
     profileNameDisplay.textContent = currentDisplayName;
@@ -810,7 +1005,6 @@ document.querySelectorAll<HTMLButtonElement>('.auth-tab').forEach((tab) => {
 });
 
 btnAuth.addEventListener('click', () => {
-  topBar.classList.remove('mobile-menu-open');
   authMessage.textContent = '';
   profileMessage.textContent = '';
   if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
@@ -874,7 +1068,6 @@ btnLogout.addEventListener('click', async () => {
 
 // ===== Leaderboard UI (with Explicit Error & Retry) =====
 async function openLeaderboard(mode: GameMode = selectedMode): Promise<void> {
-  topBar.classList.remove('mobile-menu-open');
   lbActiveMode = mode;
   lbModeTabs.querySelectorAll<HTMLButtonElement>('.lb-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.lbMode === mode);
@@ -960,6 +1153,8 @@ lbModeTabs.querySelectorAll<HTMLButtonElement>('.lb-tab').forEach((tab) => {
 setLang('my');
 updateTicketsUi();
 renderCharacterGrid();
+syncModeSelectorUi();
+syncSettingsDialogUi();
 void getCurrentUser().then(syncUserState);
 supabase.auth.onAuthStateChange((_event, session) => {
   void syncUserState(session?.user ?? null);

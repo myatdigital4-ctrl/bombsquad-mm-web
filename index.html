@@ -11,7 +11,7 @@
       name="description"
       content="BombSquad 1.8.11 စတိုင် မြန်မာ 3D Web ဂိမ်း — Browser ထဲမှာ တိုက်ရိုက်ကစားပြီး Myat Digital Supabase Leaderboard မှာ ယှဉ်ပြိုင်ပါ။"
     />
-    <meta name="theme-color" content="#120d26" />
+    <meta name="theme-color" content="#0c152e" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
@@ -24,19 +24,50 @@
   </head>
   <body>
     <div id="app">
-      <!-- Fullscreen 3D WebGL Arena Canvas -->
+      <!-- Fullscreen Live 3D WebGL Arena Canvas -->
       <canvas id="game-canvas" aria-label="BombSquad MM 3D Arena"></canvas>
+
+      <!-- Subtle Cinematic Edge Vignette over 3D Stage -->
+      <div class="stage-vignette" aria-hidden="true"></div>
 
       <!-- Floating 3D-to-2D Combat Popups Layer -->
       <div id="popup-layer" aria-hidden="true"></div>
 
-      <!-- Top Navigation / HUD Bar -->
+      <!-- Mobile Portrait -> Landscape Prompt Overlay (mmshare.top style) -->
+      <div id="rotate-overlay" class="rotate-overlay" role="region" aria-label="Rotate to Landscape">
+        <div class="rotate-sunburst" aria-hidden="true"></div>
+        <div class="rotate-card">
+          <div class="rotate-logo">
+            <span class="crest-bomb">💣</span>
+            <span class="crest-word">BOMBSQUAD</span>
+            <span class="crest-mm">MM</span>
+          </div>
+          <div class="rotate-phone-ring" aria-hidden="true">
+            <span class="rotate-phone-icon">📱</span>
+          </div>
+          <h2 class="rotate-title" data-i18n="rotateTitle">ဖုန်းကို ဘေးတိုက် (Landscape) လှည့်ပြီး ဆော့ပါ</h2>
+          <button type="button" id="btn-rotate-fs" class="arcade-green-btn rotate-cta" data-i18n="rotateBtn">
+            ⛶ Landscape Fullscreen ဖြင့် ဆော့မည်
+          </button>
+          <button type="button" id="btn-rotate-dismiss" class="rotate-skip-btn" data-i18n="rotateSkip">
+            ဒီအတိုင်း ဆော့မည်
+          </button>
+          <small class="rotate-ios-hint" data-i18n="rotateIosHint">
+            iPhone: ဖုန်းကို ဘေးတိုက်လှည့်ပါ (သို့) Share → Add to Home Screen လုပ်ရင် Fullscreen ရပါတယ်
+          </small>
+        </div>
+      </div>
+
+      <!-- Top Arcade Bar (Lobby Crest + Currency/Icons, switches to Match HUD when playing) -->
       <header class="top-bar">
         <div class="brand-cluster">
-          <div class="brand-badge">💣</div>
-          <div class="brand-text">
-            <span class="brand-title">BOMBSQUAD <span class="accent">MM</span></span>
-            <span class="brand-sub" data-i18n="brandSub">3D ဗုံးပစ်တိုက်ပွဲ</span>
+          <div class="crest-emblem">💣</div>
+          <div class="crest-stack">
+            <div class="crest-line">
+              <span class="crest-title">BOMBSQUAD</span>
+              <span class="crest-plaque">MM</span>
+            </div>
+            <span class="crest-edition">3D ARCADE • v4.5</span>
           </div>
         </div>
 
@@ -64,40 +95,33 @@
         </div>
 
         <div class="top-actions" id="top-actions">
-          <div id="tickets-badge" class="tickets-badge menu-only-btn" title="Tickets">
-            🎟️ <strong id="tickets-count">150</strong>
-          </div>
-          <button type="button" id="btn-mp" class="pill-btn mp-pill menu-only-btn" title="Online Room">
-            🌐 <span id="mp-btn-label" data-i18n="onlineRoom">အွန်လိုင်း</span>
+          <!-- Lobby Top-Right Glossy Game Widgets -->
+          <button type="button" id="tickets-badge" class="arcade-pill gold-pill menu-only-btn" title="Tickets Shop">
+            <span class="pill-ico">🎟️</span>
+            <strong id="tickets-count">150</strong>
           </button>
-          <button type="button" id="btn-lang" class="icon-btn menu-only-btn secondary-action" title="Language">
-            မြန်မာ
+          <button type="button" id="btn-auth" class="arcade-pill profile-pill menu-only-btn">
+            <span class="pill-ico">👤</span>
+            <span id="auth-btn-label" data-i18n="signIn">ဝင်ရောက်ရန်</span>
           </button>
-          <button type="button" id="btn-quality" class="icon-btn menu-only-btn secondary-action" title="Graphics Quality">
-            HD
+          <button type="button" id="btn-leaderboard" class="arcade-circle-btn gold-ring menu-only-btn" aria-label="Leaderboard" title="အဆင့်ဇယား">
+            🏆
           </button>
-          <button type="button" id="btn-music" class="icon-btn secondary-action" aria-label="Music toggle" title="တေးဂီတ">
-            🎵
-          </button>
-          <button type="button" id="btn-sound" class="icon-btn secondary-action" aria-label="Sound toggle" title="အသံ">
-            🔊
-          </button>
-          <button type="button" id="btn-fullscreen" class="icon-btn secondary-action" aria-label="Fullscreen" title="မျက်နှာပြင်အပြည့်">
-            ⛶
-          </button>
-          <button type="button" id="btn-leaderboard" class="pill-btn menu-only-btn secondary-action">
-            🏆 <span data-i18n="leaderboard">အဆင့်ဇယား</span>
-          </button>
-          <button type="button" id="btn-help" class="icon-btn menu-only-btn secondary-action" aria-label="Controls" title="ကစားနည်း">
-            ❓
-          </button>
-          <button type="button" id="btn-auth" class="pill-btn primary-pill menu-only-btn">
-            👤 <span id="auth-btn-label" data-i18n="signIn">ဝင်ရောက်ရန်</span>
-          </button>
-          <button type="button" id="btn-mobile-settings" class="icon-btn mobile-only-btn" aria-label="Settings" title="Settings">
+          <button type="button" id="btn-settings" class="arcade-circle-btn menu-only-btn" aria-label="Settings" title="ဆက်တင်">
             ⚙️
           </button>
-          <button type="button" id="btn-pause" class="icon-btn hidden" aria-label="Pause" title="ခဏရပ်">
+
+          <!-- Gameplay-only Compact Controls -->
+          <button type="button" id="btn-music" class="arcade-circle-btn play-only-btn hidden" aria-label="Music toggle" title="တေးဂီတ">
+            🎵
+          </button>
+          <button type="button" id="btn-sound" class="arcade-circle-btn play-only-btn hidden" aria-label="Sound toggle" title="အသံ">
+            🔊
+          </button>
+          <button type="button" id="btn-fullscreen" class="arcade-circle-btn play-only-btn hidden" aria-label="Fullscreen" title="မျက်နှာပြင်အပြည့်">
+            ⛶
+          </button>
+          <button type="button" id="btn-pause" class="arcade-circle-btn danger-ring hidden" aria-label="Pause" title="ခဏရပ်">
             ⏸
           </button>
         </div>
@@ -134,125 +158,74 @@
         <button type="button" class="emote-btn" data-emote="GG!">GG!</button>
       </div>
 
-      <!-- Main Menu Overlay (Lobby over live rotating 3D arena) -->
-      <main id="menu-overlay" class="menu-overlay">
-        <section class="menu-card">
-          <div class="menu-hero">
-            <span class="version-chip">BombSquad 1.8.11 • v4 Online + 6 Arenas • Myat Digital</span>
-            <h1 class="hero-title" data-i18n="heroTitle">ဗုံးပစ်တိုက်ပွဲ 3D</h1>
-          </div>
+      <!-- Open-Stage Live 3D Arcade Lobby (Center 3D Arena Battle shines unobstructed!) -->
+      <main id="menu-overlay" class="arcade-lobby">
+        <!-- Subtle Account Status Chip (Top-Left below Logo on larger screens) -->
+        <div class="lobby-account-pill" id="menu-account-strip">
+          <span class="status-dot"></span>
+          <span id="menu-account-status" data-i18n="guestHint">ဧည့်သည်အဖြစ် ကစားနိုင်ပါတယ် — ရမှတ်သိမ်းဖို့ အကောင့်ဝင်ပါ။</span>
+        </div>
 
-          <div class="menu-grid">
-            <!-- Game Mode Selector -->
-            <div class="panel-block">
-              <h2 class="block-title" data-i18n="selectMode">ကစားမည့်မုဒ် ရွေးချယ်ပါ</h2>
-              <div class="mode-cards" id="mode-selector">
-                <button type="button" class="mode-card active" data-mode="onslaught">
-                  <span class="mode-emoji">🔥</span>
-                  <div>
-                    <strong data-i18n="modeOnslaught">ရန်သူလှိုင်းစစ်ပွဲ (Onslaught)</strong>
-                    <small data-i18n="modeOnslaughtDesc">Doom Shroom & Courtyard • Wave + Boss Bots</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card" data-mode="last_stand">
-                  <span class="mode-emoji">⚡</span>
-                  <div>
-                    <strong data-i18n="modeLastStand">နောက်ဆုံးခံတပ် (The Last Stand)</strong>
-                    <small data-i18n="modeLastStandDesc">Rampage • Epic Slow-Motion Survival</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card" data-mode="meteor_shower">
-                  <span class="mode-emoji">☄️</span>
-                  <div>
-                    <strong data-i18n="modeMeteor">ကြယ်မိုးဗုံးရှောင် (Meteor Shower)</strong>
-                    <small data-i18n="modeMeteorDesc">Rampage • မိုးပေါ်ကျဗုံးများ ရှောင်တိမ်းပါ</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card" data-mode="king_of_the_hill">
-                  <span class="mode-emoji">🚩</span>
-                  <div>
-                    <strong data-i18n="modeKoth">တောင်ကုန်းဘုရင် (King of the Hill)</strong>
-                    <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်း ၃၀ စက္ကန့်</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card" data-mode="ffa">
-                  <span class="mode-emoji">⚔️</span>
-                  <div>
-                    <strong data-i18n="modeFfa">လွတ်လပ်တိုက်ပွဲ (FFA Brawl)</strong>
-                    <small data-i18n="modeFfaDesc">Bridgit • 10 KO အရင်ပြည့်သူ အနိုင်!</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card" data-mode="ctf">
-                  <span class="mode-emoji">🏁</span>
-                  <div>
-                    <strong data-i18n="modeCtf">အလံလုစစ်ပွဲ (Capture the Flag)</strong>
-                    <small data-i18n="modeCtfDesc">Bridgit • ရန်သူ့အလံ ၃ ကြိမ် ယူပြန်ပါ!</small>
-                  </div>
-                </button>
-                <button type="button" class="mode-card span-2" data-mode="football">
-                  <span class="mode-emoji">🏈</span>
-                  <div>
-                    <strong data-i18n="modeFootball">ဘောလုံးစစ်ပွဲ (Football)</strong>
-                    <small data-i18n="modeFootballDesc">Football Stadium • 21 မှတ် Touchdown!</small>
-                  </div>
-                </button>
-              </div>
+        <!-- Right-Side Vertical Glossy Game Dock (mmshare.top / Brawl Stars inspired) -->
+        <aside class="arcade-rail" aria-label="Lobby Actions">
+          <button type="button" id="btn-open-fighters" class="rail-card fighter-rail-card">
+            <span class="rail-badge-count" id="fighter-unlocked-count">8/13</span>
+            <div class="rail-avatar" id="lobby-char-swatch">😎</div>
+            <strong class="rail-title" id="lobby-char-name">စပတ်ဇ်</strong>
+            <span class="rail-cta" data-i18n="changeFighter">ဇာတ်ကောင်ပြောင်း</span>
+          </button>
 
-              <!-- Onslaught Preset Selector -->
-              <div id="preset-row" class="preset-row">
-                <span class="preset-label" data-i18n="difficulty">အဆင့်:</span>
-                <div class="preset-pills" id="preset-selector">
-                  <button type="button" class="preset-pill active" data-preset="training" data-i18n="presetTraining">လေ့ကျင့်ရေး</button>
-                  <button type="button" class="preset-pill" data-preset="rookie" data-i18n="presetRookie">အခြေခံ</button>
-                  <button type="button" class="preset-pill" data-preset="pro" data-i18n="presetPro">ပရို</button>
-                  <button type="button" class="preset-pill" data-preset="uber" data-i18n="presetUber">အထူးခက်</button>
-                  <button type="button" class="preset-pill" data-preset="endless" data-i18n="presetEndless">အဆုံးမဲ့</button>
+          <button type="button" id="btn-mp" class="rail-card mp-rail-card">
+            <span class="rail-ico">🌐</span>
+            <strong class="rail-title" id="mp-btn-label" data-i18n="onlineRoom">အွန်လိုင်း</strong>
+            <span class="rail-sub">Realtime</span>
+          </button>
+
+          <button type="button" id="btn-local-2p" class="rail-card p2-rail-card">
+            <span class="rail-ico">👥</span>
+            <strong class="rail-title" data-i18n="local2P">2P ကီးဘုတ်</strong>
+            <span class="rail-sub" id="local-2p-state">OFF</span>
+          </button>
+        </aside>
+
+        <!-- Bottom Arcade Command Dock -->
+        <section class="arcade-bottom-bar">
+          <!-- Bottom-Left: Active Mode & Arena Plinth + Difficulty Stepper -->
+          <div class="mode-plinth-cluster">
+            <button type="button" id="btn-open-modes" class="mode-plinth" data-mode-theme="onslaught">
+              <div class="plinth-emoji" id="lobby-mode-emoji">🔥</div>
+              <div class="plinth-info">
+                <div class="plinth-top-row">
+                  <span class="plinth-tag" id="lobby-arena-tag">🍄 Doom Shroom</span>
+                  <span class="plinth-change-chip" data-i18n="changeMode">မုဒ် & ကွင်း ပြောင်းမည်</span>
                 </div>
+                <strong class="plinth-mode-name" id="lobby-mode-name">ရန်သူလှိုင်းစစ်ပွဲ (Onslaught)</strong>
               </div>
+              <span class="plinth-chevron">›</span>
+            </button>
 
-              <!-- Arena Map Picker -->
-              <div class="preset-row">
-                <span class="preset-label" data-i18n="mapLabel">ကွင်း:</span>
-                <div class="preset-pills" id="map-selector">
-                  <button type="button" class="preset-pill active" data-map="auto" data-i18n="mapAuto">အလိုအလျောက်</button>
-                  <button type="button" class="preset-pill" data-map="doom_shroom">🍄 Doom Shroom</button>
-                  <button type="button" class="preset-pill" data-map="courtyard">🏰 Courtyard</button>
-                  <button type="button" class="preset-pill" data-map="rampage">🌋 Rampage</button>
-                  <button type="button" class="preset-pill" data-map="bridgit">🌉 Bridgit</button>
-                  <button type="button" class="preset-pill" data-map="lake_frigid">❄️ Lake Frigid</button>
-                  <button type="button" class="preset-pill" data-map="football_stadium">🏟️ Stadium</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Character Selector -->
-            <div class="panel-block">
-              <h2 class="block-title" data-i18n="selectCharacter">ဇာတ်ကောင် ရွေးချယ်ပါ</h2>
-              <div class="char-grid" id="char-selector"></div>
-              <div class="account-strip" id="menu-account-strip">
-                <span id="menu-account-status" data-i18n="guestHint">ဧည့်သည်အဖြစ် ကစားနိုင်ပါတယ် — ရမှတ်သိမ်းဖို့ အကောင့်ဝင်ပါ။</span>
-              </div>
+            <!-- Compact Arcade Preset Stepper (visible when Onslaught is selected) -->
+            <div id="lobby-preset-stepper" class="arcade-stepper">
+              <button type="button" id="btn-preset-prev" class="stepper-arrow" aria-label="Previous difficulty">◀</button>
+              <span id="lobby-preset-label" class="stepper-value">လေ့ကျင့်ရေး</span>
+              <button type="button" id="btn-preset-next" class="stepper-arrow" aria-label="Next difficulty">▶</button>
             </div>
           </div>
 
-          <div class="menu-footer">
-            <div class="play-cluster">
-              <button type="button" id="btn-play" class="play-btn">
-                ▶ <span data-i18n="playNow">အခုပဲ စတင်ကစားမယ်</span>
-              </button>
-              <button type="button" id="btn-local-2p" class="pill-btn toggle-2p-btn" title="Local 2-Player Split Keyboard">
-                <span data-i18n="local2P">👥 2P ကီးဘုတ်</span>
-              </button>
-            </div>
-            <div class="quick-controls-bar">
-              <span><kbd>WASD</kbd> <em data-i18n="ctrlMove">ရွေ့</em></span>
-              <span><kbd>Shift</kbd> <em data-i18n="ctrlRun">ပြေး</em></span>
-              <span><kbd>Space</kbd> <em data-i18n="ctrlBomb">ဗုံးပစ်</em></span>
-              <span><kbd>F</kbd> <em data-i18n="ctrlPunch">ထိုး</em></span>
-              <span><kbd>E</kbd> <em data-i18n="ctrlJump">ခုန်</em></span>
-              <span><kbd>G</kbd> <em data-i18n="ctrlGrab">ကိုင်/လွှင့်</em></span>
-            </div>
+          <!-- Desktop Controls Micro-Strip -->
+          <div class="quick-controls-bar">
+            <span><kbd>WASD</kbd> <em data-i18n="ctrlMove">ရွေ့</em></span>
+            <span><kbd>Space</kbd> <em data-i18n="ctrlBomb">ဗုံး</em></span>
+            <span><kbd>F</kbd> <em data-i18n="ctrlPunch">ထိုး</em></span>
+            <span><kbd>E</kbd> <em data-i18n="ctrlJump">ခုန်</em></span>
+            <span><kbd>G</kbd> <em data-i18n="ctrlGrab">ကိုင်</em></span>
           </div>
+
+          <!-- Bottom-Right: MASSIVE 3D Beveled Glossy Green PLAY Button -->
+          <button type="button" id="btn-play" class="arcade-green-btn hero-play-btn">
+            <span class="play-tri">▶</span>
+            <span data-i18n="playBig">စတင်ကစားမည်</span>
+          </button>
         </section>
       </main>
 
@@ -279,6 +252,173 @@
         </div>
       </div>
     </div>
+
+    <!-- Native Modal Dialog: Mode & Arena Selector -->
+    <dialog id="mode-dialog" class="game-dialog wide-dialog" closedby="any" aria-labelledby="mode-dialog-title">
+      <div class="dialog-header">
+        <h1 id="mode-dialog-title" data-i18n="modeDialogTitle">🎮 ကစားမုဒ်နှင့် ကွင်းရွေးချယ်ရန်</h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+
+      <div class="mode-cards" id="mode-selector">
+        <button type="button" class="mode-card active" data-mode="onslaught">
+          <span class="mode-emoji">🔥</span>
+          <div>
+            <strong data-i18n="modeOnslaught">ရန်သူလှိုင်းစစ်ပွဲ (Onslaught)</strong>
+            <small data-i18n="modeOnslaughtDesc">Doom Shroom & Courtyard • Wave + Boss Bots</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card" data-mode="last_stand">
+          <span class="mode-emoji">⚡</span>
+          <div>
+            <strong data-i18n="modeLastStand">နောက်ဆုံးခံတပ် (The Last Stand)</strong>
+            <small data-i18n="modeLastStandDesc">Rampage • Epic Slow-Motion Survival</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card" data-mode="meteor_shower">
+          <span class="mode-emoji">☄️</span>
+          <div>
+            <strong data-i18n="modeMeteor">ကြယ်မိုးဗုံးရှောင် (Meteor Shower)</strong>
+            <small data-i18n="modeMeteorDesc">Rampage • မိုးပေါ်ကျဗုံးများ ရှောင်တိမ်းပါ</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card" data-mode="king_of_the_hill">
+          <span class="mode-emoji">🚩</span>
+          <div>
+            <strong data-i18n="modeKoth">တောင်ကုန်းဘုရင် (King of the Hill)</strong>
+            <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်း ၃၀ စက္ကန့်</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card" data-mode="ffa">
+          <span class="mode-emoji">⚔️</span>
+          <div>
+            <strong data-i18n="modeFfa">လွတ်လပ်တိုက်ပွဲ (FFA Brawl)</strong>
+            <small data-i18n="modeFfaDesc">Bridgit • 10 KO အရင်ပြည့်သူ အနိုင်!</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card" data-mode="ctf">
+          <span class="mode-emoji">🏁</span>
+          <div>
+            <strong data-i18n="modeCtf">အလံလုစစ်ပွဲ (Capture the Flag)</strong>
+            <small data-i18n="modeCtfDesc">Bridgit • ရန်သူ့အလံ ၃ ကြိမ် ယူပြန်ပါ!</small>
+          </div>
+        </button>
+        <button type="button" class="mode-card span-2" data-mode="football">
+          <span class="mode-emoji">🏈</span>
+          <div>
+            <strong data-i18n="modeFootball">ဘောလုံးစစ်ပွဲ (Football)</strong>
+            <small data-i18n="modeFootballDesc">Football Stadium • 21 မှတ် Touchdown!</small>
+          </div>
+        </button>
+      </div>
+
+      <!-- Onslaught Preset Selector -->
+      <div id="preset-row" class="tray-section">
+        <span class="tray-label" data-i18n="difficulty">အဆင့်:</span>
+        <div class="seg-group" id="preset-selector">
+          <button type="button" class="seg-pill active" data-preset="training" data-i18n="presetTraining">လေ့ကျင့်ရေး</button>
+          <button type="button" class="seg-pill" data-preset="rookie" data-i18n="presetRookie">အခြေခံ</button>
+          <button type="button" class="seg-pill" data-preset="pro" data-i18n="presetPro">ပရို</button>
+          <button type="button" class="seg-pill" data-preset="uber" data-i18n="presetUber">အထူးခက်</button>
+          <button type="button" class="seg-pill" data-preset="endless" data-i18n="presetEndless">အဆုံးမဲ့</button>
+        </div>
+      </div>
+
+      <!-- Arena Map Picker -->
+      <div class="tray-section">
+        <span class="tray-label" data-i18n="mapLabel">ကွင်း:</span>
+        <div class="arena-pills" id="map-selector">
+          <button type="button" class="arena-pill active" data-map="auto" data-i18n="mapAuto">အလိုအလျောက်</button>
+          <button type="button" class="arena-pill" data-map="doom_shroom">🍄 Doom Shroom</button>
+          <button type="button" class="arena-pill" data-map="courtyard">🏰 Courtyard</button>
+          <button type="button" class="arena-pill" data-map="rampage">🌋 Rampage</button>
+          <button type="button" class="arena-pill" data-map="bridgit">🌉 Bridgit</button>
+          <button type="button" class="arena-pill" data-map="lake_frigid">❄️ Lake Frigid</button>
+          <button type="button" class="arena-pill" data-map="football_stadium">🏟️ Stadium</button>
+        </div>
+      </div>
+
+      <div class="dialog-footer-bar">
+        <form method="dialog" class="full-width">
+          <button type="submit" class="arcade-green-btn full-width" data-i18n="doneBtn">အတည်ပြုမည်</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Fighter Wardrobe & Ticket Shop -->
+    <dialog id="fighter-dialog" class="game-dialog wide-dialog" closedby="any" aria-labelledby="fighter-dialog-title">
+      <div class="dialog-header">
+        <h1 id="fighter-dialog-title" data-i18n="fighterShopTitle">🎭 ဇာတ်ကောင်များ & လက်မှတ်ဆိုင်</h1>
+        <div class="dialog-header-right">
+          <span class="shop-ticket-pill">🎟️ <strong id="shop-tickets-count">150</strong></span>
+          <form method="dialog">
+            <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+          </form>
+        </div>
+      </div>
+      <div class="char-grid" id="char-selector"></div>
+      <div class="dialog-footer-bar">
+        <form method="dialog" class="full-width">
+          <button type="submit" class="arcade-green-btn full-width" data-i18n="doneBtn">အတည်ပြုမည်</button>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Arcade Segmented Settings (mmshare.top inspired) -->
+    <dialog id="settings-dialog" class="game-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+      <div class="dialog-header">
+        <h1 id="settings-dialog-title" data-i18n="settingsTitle">⚙️ ဂိမ်းဆက်တင်များ</h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+
+      <div class="settings-tray">
+        <div class="setting-row">
+          <span class="setting-name">🌐 <span data-i18n="setLangLabel">ဘာသာစကား</span></span>
+          <div class="seg-group" id="set-lang-group">
+            <button type="button" class="seg-pill gold-seg active" data-set-lang="my">မြန်မာ</button>
+            <button type="button" class="seg-pill gold-seg" data-set-lang="en">EN</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-name">✨ <span data-i18n="setQualityLabel">ဂရပ်ဖစ်အရည်အသွေး</span></span>
+          <div class="seg-group" id="set-quality-group">
+            <button type="button" class="seg-pill gold-seg" data-set-quality="low" data-i18n="qualLow">ပေါ့ပါး</button>
+            <button type="button" class="seg-pill gold-seg" data-set-quality="medium" data-i18n="qualMed">သာမန်</button>
+            <button type="button" class="seg-pill gold-seg active" data-set-quality="high" data-i18n="qualHigh">အလှ</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-name">🎵 <span data-i18n="setMusicLabel">နောက်ခံတေးဂီတ</span></span>
+          <div class="seg-group" id="set-music-group">
+            <button type="button" class="seg-pill green-seg active" data-set-music="on" data-i18n="onLabel">ဖွင့်</button>
+            <button type="button" class="seg-pill green-seg" data-set-music="off" data-i18n="offLabel">ပိတ်</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <span class="setting-name">🔊 <span data-i18n="setSfxLabel">အသံအထူးပြုချက်</span></span>
+          <div class="seg-group" id="set-sfx-group">
+            <button type="button" class="seg-pill green-seg active" data-set-sfx="on" data-i18n="onLabel">ဖွင့်</button>
+            <button type="button" class="seg-pill green-seg" data-set-sfx="off" data-i18n="offLabel">ပိတ်</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="dialog-stack" style="margin-top: 12px">
+        <button type="button" id="btn-help" class="secondary-btn full-width" data-i18n="openControls">
+          ❓ ကစားနည်းနှင့် ဗုံးအမျိုးအစား
+        </button>
+        <button type="button" id="btn-settings-fs" class="secondary-btn full-width" data-i18n="openFullscreen">
+          ⛶ မျက်နှာပြင်အပြည့် (Fullscreen)
+        </button>
+      </div>
+    </dialog>
 
     <!-- Native Modal Dialog: Supabase Auth & Profile -->
     <dialog id="auth-dialog" class="game-dialog" closedby="any" aria-labelledby="auth-dialog-title">
@@ -309,7 +449,7 @@
             <input type="password" id="auth-password" required minlength="6" autocomplete="current-password" placeholder="••••••" />
           </label>
           <p id="auth-message" class="form-msg" role="status" aria-live="polite"></p>
-          <button type="submit" id="auth-submit-btn" class="primary-btn full-width" data-i18n="loginTab">ဝင်ရောက်မည်</button>
+          <button type="submit" id="auth-submit-btn" class="arcade-green-btn full-width" data-i18n="loginTab">ဝင်ရောက်မည်</button>
         </form>
       </div>
 
@@ -329,7 +469,7 @@
           </label>
           <p id="profile-message" class="form-msg" role="status" aria-live="polite"></p>
           <div class="dialog-actions">
-            <button type="submit" class="primary-btn" data-i18n="saveProfile">သိမ်းဆည်းမည်</button>
+            <button type="submit" class="arcade-green-btn" data-i18n="saveProfile">သိမ်းဆည်းမည်</button>
             <button type="button" id="btn-logout" class="danger-btn" data-i18n="signOut">အကောင့်ထွက်မည်</button>
           </div>
         </form>
@@ -401,7 +541,7 @@
         <h1 id="pause-dialog-title" data-i18n="pausedTitle">ခဏရပ်ထားသည်</h1>
       </div>
       <div class="dialog-stack">
-        <button type="button" id="btn-resume" class="primary-btn full-width" autofocus data-i18n="resume">ဆက်ကစားမည်</button>
+        <button type="button" id="btn-resume" class="arcade-green-btn full-width" autofocus data-i18n="resume">ဆက်ကစားမည်</button>
         <button type="button" id="btn-restart" class="secondary-btn full-width" data-i18n="restart">ပြန်စမည်</button>
         <button type="button" id="btn-exit-menu" class="danger-btn full-width" data-i18n="backToMenu">ပင်မမီနူးသို့ ပြန်မည်</button>
       </div>
@@ -428,7 +568,7 @@
       </div>
       <p id="result-sync-status" class="sync-status"></p>
       <div class="dialog-actions result-actions">
-        <button type="button" id="btn-play-again" class="primary-btn" autofocus data-i18n="playAgain">ထပ်ကစားမည်</button>
+        <button type="button" id="btn-play-again" class="arcade-green-btn" autofocus data-i18n="playAgain">ထပ်ကစားမည်</button>
         <button type="button" id="btn-result-lb" class="secondary-btn" data-i18n="leaderboard">အဆင့်ဇယား</button>
         <button type="button" id="btn-result-menu" class="secondary-btn" data-i18n="backToMenu">မီနူး</button>
       </div>
@@ -445,7 +585,7 @@
       <p class="mp-desc" data-i18n="mpDesc">သူငယ်ချင်းတွေနဲ့ တူတူကစားဖို့ အခန်းဖွင့်ပါ သို့မဟုတ် အခန်းကုဒ်ထည့်ဝင်ပါ။</p>
 
       <div id="mp-disconnected-view" class="dialog-stack">
-        <button type="button" id="btn-mp-create" class="primary-btn full-width" data-i18n="createRoom">
+        <button type="button" id="btn-mp-create" class="arcade-green-btn full-width" data-i18n="createRoom">
           ✨ အခန်းအသစ်ဖွင့်မည်
         </button>
         <form id="mp-join-form" class="mp-join-row">
@@ -471,7 +611,7 @@
           <div id="mp-peers-list" class="mp-peers-list"></div>
         </div>
         <p id="mp-status-msg" class="form-msg" role="status" aria-live="polite"></p>
-        <button type="button" id="btn-mp-start" class="primary-btn full-width" data-i18n="startOnlineMatch">
+        <button type="button" id="btn-mp-start" class="arcade-green-btn full-width" data-i18n="startOnlineMatch">
           ▶ အွန်လိုင်းပွဲ စမည်
         </button>
         <p id="mp-waiting-host" class="form-msg hidden" data-i18n="waitingHost">⏳ Host က ပွဲစတင်မည်ကို စောင့်နေသည်...</p>
