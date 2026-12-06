@@ -57,9 +57,8 @@ const touchControls = document.getElementById('touch-controls') as HTMLDivElemen
 const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
 const joystickKnob = document.getElementById('joystick-knob') as HTMLDivElement;
 
-// Rotate-to-landscape refs
+// Rotate-to-landscape ref
 const btnRotateFs = document.getElementById('btn-rotate-fs') as HTMLButtonElement;
-const btnRotateDismiss = document.getElementById('btn-rotate-dismiss') as HTMLButtonElement;
 
 // Top bar & lobby dock refs
 const ticketsBadge = document.getElementById('tickets-badge') as HTMLButtonElement;
@@ -83,8 +82,6 @@ const lobbyCharName = document.getElementById('lobby-char-name') as HTMLElement;
 
 const btnMp = document.getElementById('btn-mp') as HTMLButtonElement;
 const mpBtnLabel = document.getElementById('mp-btn-label') as HTMLElement;
-const btnLocal2P = document.getElementById('btn-local-2p') as HTMLButtonElement;
-const local2PState = document.getElementById('local-2p-state') as HTMLSpanElement;
 
 const btnOpenModes = document.getElementById('btn-open-modes') as HTMLButtonElement;
 const lobbyModeEmoji = document.getElementById('lobby-mode-emoji') as HTMLDivElement;
@@ -207,7 +204,6 @@ let selectedMode: GameMode = 'onslaught';
 let selectedPreset: OnslaughtPreset = 'training';
 let selectedMap: MapChoice = 'auto';
 let selectedChar: CharacterDef = PLAYABLE_CHARACTERS[0];
-let local2P = false;
 let authTabMode: 'login' | 'signup' = 'login';
 let lbActiveMode: GameMode = 'onslaught';
 let currentUser: User | null = null;
@@ -252,22 +248,27 @@ async function enterLandscapeFullscreen(): Promise<void> {
   }
 }
 
-btnRotateFs.addEventListener('click', async () => {
-  await enterLandscapeFullscreen();
-  // If browser couldn't rotate programmatically, don't trap the player forever
-  if (window.innerHeight > window.innerWidth) {
-    document.body.classList.add('allow-portrait');
-  }
+btnRotateFs.addEventListener('click', () => {
+  void enterLandscapeFullscreen();
 });
 
-btnRotateDismiss.addEventListener('click', () => {
-  sound.unlock();
-  document.body.classList.add('allow-portrait');
-});
+let portraitAutoPaused = false;
+function handleOrientationState(): void {
+  engine.resize();
+  const isPortrait = window.innerHeight > window.innerWidth;
+  if (isPortrait && engine.isPlaying() && !engine.isPaused()) {
+    engine.setPaused(true);
+    portraitAutoPaused = true;
+  } else if (!isPortrait && portraitAutoPaused && engine.isPlaying()) {
+    portraitAutoPaused = false;
+    if (!pauseDialog.open) engine.setPaused(false);
+  }
+}
 
 window.addEventListener('orientationchange', () => {
-  window.setTimeout(() => engine.resize(), 180);
+  window.setTimeout(handleOrientationState, 180);
 });
+window.addEventListener('resize', handleOrientationState);
 
 // ===== Online Multiplayer Service =====
 const mp = new MultiplayerRoomService({
@@ -562,26 +563,15 @@ function launchCurrentSelection(): void {
   btnPause.classList.remove('hidden');
   emoteBar.classList.toggle('hidden', !mp.isConnected());
 
-  const isTouchDevice =
-    window.matchMedia('(pointer: coarse)').matches ||
-    'ontouchstart' in window ||
-    navigator.maxTouchPoints > 0;
-  touchControls.classList.toggle('hidden', !isTouchDevice);
-
-  if (isTouchDevice) {
-    try {
-      const ori = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
-      void ori?.lock?.('landscape')?.catch(() => {});
-    } catch {
-      // ignore
-    }
-  }
+  // Phone Landscape Only: always show on-screen joystick + diamond action buttons during gameplay
+  touchControls.classList.remove('hidden');
+  void enterLandscapeFullscreen();
 
   killFeed.innerHTML = '';
   buffBar.innerHTML = '';
   bossBar.classList.add('hidden');
 
-  engine.startMatch(selectedMode, selectedPreset, selectedChar, selectedMap, local2P);
+  engine.startMatch(selectedMode, selectedPreset, selectedChar, selectedMap, false);
 }
 
 function showMainMenu(): void {
@@ -646,12 +636,6 @@ mapSelector.querySelectorAll<HTMLButtonElement>('.arena-pill').forEach((pill) =>
     syncModeSelectorUi();
     engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
-});
-
-btnLocal2P.addEventListener('click', () => {
-  local2P = !local2P;
-  btnLocal2P.classList.toggle('active', local2P);
-  local2PState.textContent = local2P ? 'ON' : 'OFF';
 });
 
 btnPlay.addEventListener('click', launchCurrentSelection);

@@ -49,9 +49,6 @@
           <button type="button" id="btn-rotate-fs" class="arcade-green-btn rotate-cta" data-i18n="rotateBtn">
             ⛶ Landscape Fullscreen ဖြင့် ဆော့မည်
           </button>
-          <button type="button" id="btn-rotate-dismiss" class="rotate-skip-btn" data-i18n="rotateSkip">
-            ဒီအတိုင်း ဆော့မည်
-          </button>
           <small class="rotate-ios-hint" data-i18n="rotateIosHint">
             iPhone: ဖုန်းကို ဘေးတိုက်လှည့်ပါ (သို့) Share → Add to Home Screen လုပ်ရင် Fullscreen ရပါတယ်
           </small>
@@ -180,12 +177,6 @@
             <strong class="rail-title" id="mp-btn-label" data-i18n="onlineRoom">အွန်လိုင်း</strong>
             <span class="rail-sub">Realtime</span>
           </button>
-
-          <button type="button" id="btn-local-2p" class="rail-card p2-rail-card">
-            <span class="rail-ico">👥</span>
-            <strong class="rail-title" data-i18n="local2P">2P ကီးဘုတ်</strong>
-            <span class="rail-sub" id="local-2p-state">OFF</span>
-          </button>
         </aside>
 
         <!-- Bottom Arcade Command Dock -->
@@ -210,15 +201,6 @@
               <span id="lobby-preset-label" class="stepper-value">လေ့ကျင့်ရေး</span>
               <button type="button" id="btn-preset-next" class="stepper-arrow" aria-label="Next difficulty">▶</button>
             </div>
-          </div>
-
-          <!-- Desktop Controls Micro-Strip -->
-          <div class="quick-controls-bar">
-            <span><kbd>WASD</kbd> <em data-i18n="ctrlMove">ရွေ့</em></span>
-            <span><kbd>Space</kbd> <em data-i18n="ctrlBomb">ဗုံး</em></span>
-            <span><kbd>F</kbd> <em data-i18n="ctrlPunch">ထိုး</em></span>
-            <span><kbd>E</kbd> <em data-i18n="ctrlJump">ခုန်</em></span>
-            <span><kbd>G</kbd> <em data-i18n="ctrlGrab">ကိုင်</em></span>
           </div>
 
           <!-- Bottom-Right: MASSIVE 3D Beveled Glossy Green PLAY Button -->
@@ -508,14 +490,13 @@
       </div>
       <div class="help-content">
         <div class="help-section">
-          <h2 data-i18n="controlsHeading">ထိန်းချုပ်ခလုတ်များ</h2>
+          <h2 data-i18n="controlsHeading">ဖုန်းထိန်းချုပ်ခလုတ်များ (Touch Controls)</h2>
           <ul class="help-list">
-            <li><kbd>W A S D</kbd> / <kbd>↑ ↓ ← →</kbd> — <span data-i18n="helpMove">လှုပ်ရှားရန် (ဖုန်းတွင် ဘယ်ဘက် Joystick)</span></li>
-            <li><kbd>Shift</kbd> — <span data-i18n="helpRun">ပြေးရန် (ပြေးပြီး ဗုံးပစ်/လက်သီးထိုးပါက အားပိုပြင်း!)</span></li>
-            <li><kbd>Space</kbd> / <kbd>J</kbd> — <span data-i18n="helpBomb">ဗုံးထုတ်/ပစ်ရန် (ခဏကိုင်ထားပြီး ပစ်ရင် ပေါက်ကွဲချိန်တို — Cooking!)</span></li>
-            <li><kbd>F</kbd> / <kbd>X</kbd> — <span data-i18n="helpPunch">လက်သီးထိုးရန် (ရန်သူမူးသွားစေပြီး ချောက်ထဲတွန်းချနိုင်)</span></li>
-            <li><kbd>E</kbd> / <kbd>C</kbd> — <span data-i18n="helpJump">ခုန်ရန်</span></li>
-            <li><kbd>G</kbd> / <kbd>V</kbd> — <span data-i18n="helpGrab">ဗုံး / TNT / ရန်သူကို ကိုင်မြှောက်ပြီး လွှင့်ပစ်ရန်</span></li>
+            <li><kbd>🕹️ Joystick</kbd> — <span data-i18n="helpMove">ဘယ်ဘက်လက်မဖြင့် ရွေ့ရန် (အဆုံးထိတွန်းပါက အမြန်ပြေး!)</span></li>
+            <li><kbd>💣 ဗုံး</kbd> — <span data-i18n="helpBomb">ဗုံးထုတ်/ပစ်ရန် (ခဏဖိထားပြီး လွှတ်ရင် ပေါက်ကွဲချိန်တို — Cooking!)</span></li>
+            <li><kbd>🥊 ထိုး</kbd> — <span data-i18n="helpPunch">လက်သီးထိုးရန် (ပြေးပြီးထိုးရင် လှည့်ထိုး SPIN PUNCH အားပိုပြင်း!)</span></li>
+            <li><kbd>⬆ ခုန်</kbd> — <span data-i18n="helpJump">ခုန်ရန်</span></li>
+            <li><kbd>✋ ကိုင်</kbd> — <span data-i18n="helpGrab">ဗုံး / TNT / ရန်သူကို ကိုင်မြှောက်ပြီး လွှင့်ပစ်ရန်</span></li>
           </ul>
         </div>
         <div class="help-section">

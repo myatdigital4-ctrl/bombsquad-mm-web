@@ -91,9 +91,10 @@ body.playing .stage-vignette {
   overflow: hidden;
 }
 
-@media (orientation: portrait) and (max-width: 760px) {
-  body:not(.allow-portrait) .rotate-overlay {
-    display: flex;
+/* Strict Landscape-Only Enforcement: Any Portrait screen shows Rotate Overlay */
+@media (orientation: portrait) {
+  .rotate-overlay {
+    display: flex !important;
   }
 }
 
@@ -207,18 +208,6 @@ body.playing .stage-vignette {
   width: 100%;
   padding: 13px 16px;
   font-size: 0.96rem;
-}
-
-.rotate-skip-btn {
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.92);
-  border-radius: 999px;
-  padding: 9px 20px;
-  font-family: var(--font-body);
-  font-size: 0.84rem;
-  font-weight: 700;
-  cursor: pointer;
 }
 
 .rotate-ios-hint {
@@ -766,15 +755,6 @@ body.playing .crest-emblem {
 .mp-rail-card.connected {
   background: linear-gradient(180deg, #10b981, #047857);
   border-color: #a7f3d0;
-}
-
-.p2-rail-card.active {
-  background: linear-gradient(180deg, #ec4899, #7c3aed);
-  border-color: #fbcfe8;
-}
-
-.p2-rail-card.active .rail-sub {
-  color: #fff;
 }
 
 /* Bottom Arcade Command Bar */
@@ -2030,39 +2010,39 @@ dialog::backdrop {
   }
 
   .arcade-rail {
-    right: max(10px, env(safe-area-inset-right));
-    top: 48px;
-    transform: none;
-    width: 102px;
-    padding: 5px;
-    gap: 5px;
-    border-radius: 16px;
+    right: max(12px, env(safe-area-inset-right));
+    top: 50%;
+    transform: translateY(-54%);
+    width: 112px;
+    padding: 7px;
+    gap: 7px;
+    border-radius: 18px;
   }
 
   .rail-card {
-    padding: 5px 4px;
-    border-radius: 12px;
-    gap: 2px;
+    padding: 8px 6px;
+    border-radius: 13px;
+    gap: 3px;
   }
 
   .rail-avatar {
-    width: 30px;
-    height: 30px;
-    font-size: 1.08rem;
+    width: 40px;
+    height: 40px;
+    font-size: 1.4rem;
   }
 
   .rail-ico {
-    font-size: 1.05rem;
+    font-size: 1.25rem;
   }
 
   .rail-title {
-    font-size: 0.68rem;
+    font-size: 0.74rem;
     white-space: nowrap;
   }
 
   .rail-cta,
   .rail-sub {
-    font-size: 0.58rem;
+    font-size: 0.6rem;
   }
 
   .arcade-bottom-bar {
@@ -2151,58 +2131,35 @@ dialog::backdrop {
   .act-bomb {
     top: 47px;
   }
-}
 
-/* Fallback Portrait (if user taps "ဒီအတိုင်း ဆော့မည်" to dismiss rotate overlay) */
-@media (max-width: 720px) and (orientation: portrait) {
-  .quick-controls-bar,
-  .lobby-account-pill,
-  .crest-edition {
-    display: none;
+  /* Compact Phone-Landscape Modal Padding so dialogs fit cleanly without vertical scroll */
+  .game-dialog {
+    padding: 13px 16px;
+    border-radius: 20px;
   }
 
-  .crest-title {
+  .dialog-header {
+    margin-bottom: 9px;
+  }
+
+  .dialog-header h1 {
     font-size: 1rem;
   }
 
-  .profile-pill span:last-child {
-    display: none;
+  .setting-row {
+    padding: 4px 7px;
   }
 
-  .arcade-rail {
-    top: auto;
-    bottom: 146px;
-    right: 12px;
-    left: 12px;
-    transform: none;
-    width: auto;
-    flex-direction: row;
+  .seg-pill {
+    padding: 5px 9px;
+    font-size: 0.74rem;
   }
 
-  .arcade-bottom-bar {
-    flex-direction: column;
-    align-items: stretch;
+  .mode-card {
+    padding: 6px 9px;
   }
 
-  .hero-play-btn {
-    width: 100%;
-  }
-
-  .mode-cards {
-    grid-template-columns: 1fr;
-  }
-
-  .mode-card.span-2 {
-    grid-column: span 1;
-  }
-
-  .char-grid {
-    grid-template-columns: repeat(3, 1fr);
-  }
-}
-
-@media (max-width: 1020px) {
-  .quick-controls-bar {
+  .mode-card small {
     display: none;
   }
 }
