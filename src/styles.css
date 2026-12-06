@@ -241,15 +241,17 @@ body.playing .brand-sub {
   background: rgba(24, 18, 52, 0.84);
   color: var(--text-main);
   border-radius: 12px;
-  height: 38px;
-  padding: 0 11px;
+  height: 36px;
+  padding: 0 10px;
   font-family: var(--font-body);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   backdrop-filter: blur(10px);
   transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
 }
@@ -309,48 +311,162 @@ body.playing .brand-sub {
   margin-top: 2px;
 }
 
-/* Main Menu Overlay */
+/* Boss HP Bar */
+.boss-bar {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  width: min(380px, 82vw);
+  background: rgba(18, 12, 36, 0.88);
+  border: 1.5px solid rgba(250, 204, 21, 0.65);
+  border-radius: 14px;
+  padding: 6px 12px 8px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.boss-bar-header {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #fde047;
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+.boss-track {
+  position: relative;
+  height: 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.boss-hp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #dc2626, #f97316, #facc15);
+  transition: width 0.14s ease;
+}
+
+.boss-shield-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  opacity: 0.82;
+  transition: width 0.14s ease;
+}
+
+/* Active Powerup Buff Chips */
+.buff-bar {
+  position: fixed;
+  top: 62px;
+  left: 14px;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.buff-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(14, 18, 40, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-width: 92px;
+}
+
+.buff-mini-track {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.buff-mini-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+/* FFA Live Kill Feed */
+.kill-feed {
+  position: fixed;
+  top: 64px;
+  right: 14px;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.kf-item {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(14, 18, 40, 0.82);
+  border: 1px solid rgba(255, 184, 48, 0.35);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #fff;
+  animation: bannerPop 0.25s ease;
+}
+
+/* Main Menu Overlay (Zero-scroll 1280x720 fit!) */
 .menu-overlay {
   position: fixed;
   inset: 0;
   z-index: 20;
   display: grid;
   place-items: center;
-  padding: 58px 14px 12px;
+  padding: 52px 14px 10px;
   overflow-y: auto;
   background: radial-gradient(circle at 50% 45%, rgba(12, 24, 48, 0.12), rgba(10, 18, 38, 0.56));
 }
 
 .menu-card {
-  width: min(950px, 100%);
-  background: rgba(16, 22, 46, 0.78);
+  width: min(960px, 100%);
+  background: rgba(16, 22, 46, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 22px;
-  padding: 15px 19px;
+  border-radius: 20px;
+  padding: 12px 18px;
   backdrop-filter: blur(14px);
   box-shadow: var(--shadow-glow);
 }
 
 .menu-hero {
   text-align: center;
-  margin-bottom: 12px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .version-chip {
   display: inline-block;
-  padding: 3px 11px;
+  padding: 3px 10px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: var(--accent-cyan);
   background: rgba(44, 228, 255, 0.12);
   border: 1px solid rgba(44, 228, 255, 0.28);
-  margin-bottom: 5px;
+  margin: 0;
 }
 
 .hero-title {
   margin: 0;
-  font-size: clamp(1.5rem, 3.4vw, 2.15rem);
+  font-size: clamp(1.35rem, 2.8vw, 1.85rem);
   font-weight: 800;
   background: linear-gradient(135deg, #ffffff 10%, #ffd166 55%, #ff6b4a 100%);
   -webkit-background-clip: text;
@@ -375,13 +491,13 @@ body.playing .brand-sub {
 .panel-block {
   background: var(--bg-card);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 18px;
-  padding: 15px;
+  border-radius: 16px;
+  padding: 11px 13px;
 }
 
 .block-title {
-  margin: 0 0 11px;
-  font-size: 0.92rem;
+  margin: 0 0 8px;
+  font-size: 0.86rem;
   font-weight: 700;
   color: var(--accent-amber);
 }
@@ -389,7 +505,11 @@ body.playing .brand-sub {
 .mode-cards {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 7px;
+  gap: 6px;
+}
+
+.mode-card.span-2 {
+  grid-column: span 2;
 }
 
 .mode-card {
@@ -397,9 +517,9 @@ body.playing .brand-sub {
   text-align: left;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 11px;
   border: 1.5px solid rgba(255, 255, 255, 0.12);
   background: rgba(14, 18, 40, 0.72);
   color: var(--text-main);
@@ -486,16 +606,29 @@ body.playing .brand-sub {
 .char-card {
   border: 1.5px solid rgba(255, 255, 255, 0.1);
   background: rgba(16, 11, 35, 0.72);
-  border-radius: 13px;
-  padding: 9px 6px;
+  border-radius: 11px;
+  padding: 6px 4px;
   color: var(--text-main);
   font-family: var(--font-body);
   cursor: pointer;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   transition: border-color 0.14s, transform 0.12s, background 0.14s;
+}
+
+@media (max-height: 780px) {
+  .mode-card small {
+    display: none;
+  }
+  .preset-row {
+    margin-top: 7px;
+  }
+  .account-strip {
+    margin-top: 7px;
+    padding: 6px 10px;
+  }
 }
 
 .char-card:hover {
@@ -535,19 +668,21 @@ body.playing .brand-sub {
 }
 
 .menu-footer {
-  margin-top: 12px;
+  margin-top: 9px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .play-btn {
   border: none;
-  border-radius: 15px;
-  padding: 12px 34px;
+  border-radius: 13px;
+  padding: 9px 28px;
   font-family: var(--font-body);
-  font-size: 1.06rem;
+  font-size: 0.98rem;
   font-weight: 800;
   color: #fff;
   background: linear-gradient(135deg, #ff5b45 0%, #ff9900 100%);
@@ -767,7 +902,7 @@ dialog::backdrop {
 }
 
 .lb-tabs {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .auth-tab,

@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js';
 import {
   CharacterDef,
   GameMode,
+  MapChoice,
   OnslaughtPreset,
   PLAYABLE_CHARACTERS,
   QualityTier,
@@ -38,6 +39,12 @@ const hudBombInfo = document.getElementById('hud-bomb-info') as HTMLElement;
 const bannerOverlay = document.getElementById('banner-overlay') as HTMLDivElement;
 const bannerTitle = document.getElementById('banner-title') as HTMLDivElement;
 const bannerSub = document.getElementById('banner-sub') as HTMLDivElement;
+const bossBar = document.getElementById('boss-bar') as HTMLDivElement;
+const bossNameEl = document.getElementById('boss-name') as HTMLSpanElement;
+const bossHpFill = document.getElementById('boss-hp-fill') as HTMLDivElement;
+const bossShieldFill = document.getElementById('boss-shield-fill') as HTMLDivElement;
+const buffBar = document.getElementById('buff-bar') as HTMLDivElement;
+const killFeed = document.getElementById('kill-feed') as HTMLDivElement;
 
 const touchControls = document.getElementById('touch-controls') as HTMLDivElement;
 const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
@@ -58,6 +65,7 @@ const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
 const modeSelector = document.getElementById('mode-selector') as HTMLDivElement;
 const presetRow = document.getElementById('preset-row') as HTMLDivElement;
 const presetSelector = document.getElementById('preset-selector') as HTMLDivElement;
+const mapSelector = document.getElementById('map-selector') as HTMLDivElement;
 const charSelector = document.getElementById('char-selector') as HTMLDivElement;
 const menuAccountStatus = document.getElementById('menu-account-status') as HTMLSpanElement;
 
@@ -109,6 +117,7 @@ const btnResultMenu = document.getElementById('btn-result-menu') as HTMLButtonEl
 // ===== App State =====
 let selectedMode: GameMode = 'onslaught';
 let selectedPreset: OnslaughtPreset = 'training';
+let selectedMap: MapChoice = 'auto';
 let selectedChar: CharacterDef = PLAYABLE_CHARACTERS[0];
 let authTabMode: 'login' | 'signup' = 'login';
 let lbActiveMode: GameMode = 'onslaught';
@@ -138,8 +147,20 @@ const engine = new BombSquadEngine(canvas, {
   onHudUpdate: renderHud,
   onBanner: showBanner,
   onPopup: spawnFloatingPopup,
+  onKillFeed: pushKillFeed,
   onMatchEnd: handleMatchEnd,
 });
+
+function pushKillFeed(text: string): void {
+  const item = document.createElement('div');
+  item.className = 'kf-item';
+  item.textContent = text;
+  killFeed.prepend(item);
+  while (killFeed.children.length > 4) {
+    killFeed.lastElementChild?.remove();
+  }
+  window.setTimeout(() => item.remove(), 4200);
+}
 
 function renderHud(hud: HudSnapshot): void {
   hudScore.textContent = hud.score.toLocaleString();
@@ -152,6 +173,25 @@ function renderHud(hud: HudSnapshot): void {
   hudShieldBar.style.width = `${hud.shieldPct}%`;
   hudBombIcon.textContent = hud.bombIcon;
   hudBombInfo.textContent = hud.bombInfo;
+
+  // Active Boss HP Bar
+  if (hud.boss) {
+    bossBar.classList.remove('hidden');
+    bossNameEl.textContent = `👑 ${hud.boss.name}`;
+    bossHpFill.style.width = `${hud.boss.hpPct}%`;
+    bossShieldFill.style.width = `${hud.boss.shieldPct}%`;
+  } else {
+    bossBar.classList.add('hidden');
+  }
+
+  // Active Powerup Buff Chips
+  buffBar.innerHTML = '';
+  for (const b of hud.buffs) {
+    const chip = document.createElement('div');
+    chip.className = 'buff-chip';
+    chip.innerHTML = `<span>${b.icon}</span><span>${b.secs}s</span><div class="buff-mini-track"><div class="buff-mini-fill" style="width:${Math.max(4, Math.min(100, b.pct))}%;background:${b.color}"></div></div>`;
+    buffBar.appendChild(chip);
+  }
 }
 
 function showBanner(title: string, sub?: string, durationMs = 2000): void {
@@ -254,10 +294,16 @@ function launchCurrentSelection(): void {
   hudStats.classList.remove('hidden');
   btnPause.classList.remove('hidden');
 
-  const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.innerWidth <= 900;
+  const isTouchDevice =
+    window.matchMedia('(pointer: coarse)').matches ||
+    'ontouchstart' in window ||
+    navigator.maxTouchPoints > 0;
   touchControls.classList.toggle('hidden', !isTouchDevice);
+  killFeed.innerHTML = '';
+  buffBar.innerHTML = '';
+  bossBar.classList.add('hidden');
 
-  engine.startMatch(selectedMode, selectedPreset, selectedChar);
+  engine.startMatch(selectedMode, selectedPreset, selectedChar, selectedMap);
 }
 
 function showMainMenu(): void {
@@ -269,18 +315,21 @@ function showMainMenu(): void {
   btnPause.classList.add('hidden');
   touchControls.classList.add('hidden');
   bannerOverlay.classList.add('hidden');
+  bossBar.classList.add('hidden');
+  buffBar.innerHTML = '';
+  killFeed.innerHTML = '';
   menuOverlay.classList.remove('hidden');
-  engine.previewArenaForMode(selectedMode, selectedPreset);
+  engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
 }
 
-// ===== Mode & Preset Selectors =====
+// ===== Mode, Preset & Map Selectors =====
 modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) => {
   card.addEventListener('click', () => {
     selectedMode = card.dataset.mode as GameMode;
     modeSelector.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('active'));
     card.classList.add('active');
     presetRow.classList.toggle('hidden', selectedMode !== 'onslaught');
-    engine.previewArenaForMode(selectedMode, selectedPreset);
+    engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
 });
 
@@ -289,7 +338,16 @@ presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill
     selectedPreset = pill.dataset.preset as OnslaughtPreset;
     presetSelector.querySelectorAll('.preset-pill').forEach((p) => p.classList.remove('active'));
     pill.classList.add('active');
-    engine.previewArenaForMode(selectedMode, selectedPreset);
+    engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
+  });
+});
+
+mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) => {
+  pill.addEventListener('click', () => {
+    selectedMap = pill.dataset.map as MapChoice;
+    mapSelector.querySelectorAll('.preset-pill').forEach((p) => p.classList.remove('active'));
+    pill.classList.add('active');
+    engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
 });
 

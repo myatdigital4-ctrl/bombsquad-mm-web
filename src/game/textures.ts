@@ -169,7 +169,7 @@ export function getRampageTexture(): THREE.CanvasTexture {
 }
 
 /** Painted sky dome gradient + fluffy sunlit clouds */
-export function getSkyDomeTexture(theme: 'alpine' | 'castle' | 'sunset'): THREE.CanvasTexture {
+export function getSkyDomeTexture(theme: 'alpine' | 'castle' | 'sunset' | 'winter'): THREE.CanvasTexture {
   const key = `sky_${theme}`;
   if (texCache.has(key)) return texCache.get(key)!;
   const [c, ctx] = makeCanvas(512, 256);
@@ -187,6 +187,12 @@ export function getSkyDomeTexture(theme: 'alpine' | 'castle' | 'sunset'): THREE.
     grad.addColorStop(0.64, '#fef3c7');
     grad.addColorStop(0.78, '#7c8ea6');
     grad.addColorStop(1, '#334155');
+  } else if (theme === 'winter') {
+    grad.addColorStop(0, '#60a5fa');
+    grad.addColorStop(0.45, '#bae6fd');
+    grad.addColorStop(0.66, '#f0f9ff');
+    grad.addColorStop(0.8, '#94c5e8');
+    grad.addColorStop(1, '#476b8c');
   } else {
     grad.addColorStop(0, '#4338ca');
     grad.addColorStop(0.32, '#db2777');
@@ -450,6 +456,120 @@ export function getTntCrateTexture(): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(rx, ry, 8, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  return finalize(key, c);
+}
+
+/** Sunlit snowy sparkling ice texture for Lake Frigid (maps.py) */
+export function getLakeFrigidTexture(): THREE.CanvasTexture {
+  const key = 'arena_lake_frigid';
+  if (texCache.has(key)) return texCache.get(key)!;
+  const [c, ctx] = makeCanvas(512, 512);
+
+  const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 256);
+  grad.addColorStop(0, '#e0f7ff');
+  grad.addColorStop(0.62, '#bae6fd');
+  grad.addColorStop(0.84, '#7dd3fc');
+  grad.addColorStop(0.92, '#f8fafc');
+  grad.addColorStop(1, '#cbd5e1');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i < 24; i++) {
+    const x1 = 90 + Math.random() * 330;
+    const y1 = 90 + Math.random() * 330;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 + (Math.random() - 0.5) * 90, y1 + (Math.random() - 0.5) * 90);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.beginPath();
+    ctx.arc(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalize(key, c);
+}
+
+/** Clean lush alpine meadow grass texture for Bridgit islands */
+export function getMeadowGrassTexture(): THREE.CanvasTexture {
+  const key = 'arena_meadow_grass';
+  if (texCache.has(key)) return texCache.get(key)!;
+  const [c, ctx] = makeCanvas(512, 512);
+
+  const grad = ctx.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, '#6ed465');
+  grad.addColorStop(0.5, '#52be55');
+  grad.addColorStop(1, '#3da148');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 380; i++) {
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(180, 248, 138, 0.25)' : 'rgba(26, 94, 42, 0.2)';
+    ctx.beginPath();
+    ctx.ellipse(Math.random() * 512, Math.random() * 512, 5 + Math.random() * 11, 3 + Math.random() * 7, Math.random() * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Subtle dirt stone border frame around island edges
+  ctx.strokeStyle = 'rgba(138, 92, 52, 0.55)';
+  ctx.lineWidth = 20;
+  ctx.strokeRect(10, 10, 492, 492);
+
+  return finalize(key, c);
+}
+
+/** Wooden suspension bridge planks for Bridgit */
+export function getBridgePlanksTexture(): THREE.CanvasTexture {
+  const key = 'arena_bridge_planks';
+  if (texCache.has(key)) return texCache.get(key)!;
+  const [c, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = '#9c6230';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let x = 0; x < 256; x += 24) {
+    ctx.fillStyle = x % 48 === 0 ? '#b0723b' : '#965d2d';
+    ctx.fillRect(x + 2, 0, 20, 256);
+    ctx.fillStyle = '#4a260a';
+    ctx.fillRect(x, 0, 2, 256);
+  }
+  return finalize(key, c, 2, 1);
+}
+
+/** Soft painted radial explosion scorch / frost decal */
+export function getScorchTexture(isIce: boolean): THREE.CanvasTexture {
+  const key = isIce ? 'scorch_ice' : 'scorch_fire';
+  if (texCache.has(key)) return texCache.get(key)!;
+  const [c, ctx] = makeCanvas(256, 256);
+
+  const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 122);
+  if (isIce) {
+    grad.addColorStop(0, 'rgba(224, 248, 255, 0.85)');
+    grad.addColorStop(0.5, 'rgba(125, 211, 252, 0.45)');
+    grad.addColorStop(1, 'rgba(125, 211, 252, 0)');
+  } else {
+    grad.addColorStop(0, 'rgba(22, 14, 10, 0.68)');
+    grad.addColorStop(0.45, 'rgba(35, 22, 14, 0.36)');
+    grad.addColorStop(0.75, 'rgba(60, 32, 14, 0.12)');
+    grad.addColorStop(1, 'rgba(20, 14, 10, 0)');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2 + Math.random() * 0.2;
+    const len = 72 + Math.random() * 44;
+    ctx.strokeStyle = isIce ? 'rgba(255,255,255,0.42)' : 'rgba(22,14,10,0.28)';
+    ctx.lineWidth = 4 + Math.random() * 5;
+    ctx.beginPath();
+    ctx.moveTo(128, 128);
+    ctx.lineTo(128 + Math.cos(a) * len, 128 + Math.sin(a) * len);
+    ctx.stroke();
   }
 
   return finalize(key, c);

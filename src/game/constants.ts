@@ -12,9 +12,10 @@
  * - bascenev1lib/maps.py
  */
 
-export type GameMode = 'onslaught' | 'last_stand' | 'meteor_shower' | 'king_of_the_hill';
+export type GameMode = 'onslaught' | 'last_stand' | 'meteor_shower' | 'king_of_the_hill' | 'ffa';
 export type OnslaughtPreset = 'training' | 'rookie' | 'pro' | 'uber' | 'endless';
-export type ArenaId = 'doom_shroom' | 'courtyard' | 'rampage';
+export type ArenaId = 'doom_shroom' | 'courtyard' | 'rampage' | 'bridgit' | 'lake_frigid';
+export type MapChoice = 'auto' | ArenaId;
 export type QualityTier = 'low' | 'medium' | 'high';
 export type BombType = 'normal' | 'ice' | 'sticky' | 'impact' | 'land_mine' | 'tnt';
 export type PowerupType =
@@ -295,10 +296,14 @@ export const BOT_ARCHETYPES: Record<BotArchetypeId, BotArchetype> = {
 export interface ArenaDef {
   id: ArenaId;
   nameMm: string;
-  shape: 'circle' | 'rect';
+  nameEn: string;
+  shape: 'circle' | 'rect' | 'bridge';
   radiusX: number;
   radiusZ: number;
-  skyTheme: 'alpine' | 'castle' | 'sunset';
+  bridgeHalfZ?: number;
+  islandStartX?: number;
+  slippery?: boolean;
+  skyTheme: 'alpine' | 'castle' | 'sunset' | 'winter';
   fogColor: number;
   sunColor: number;
   hemiSky: number;
@@ -307,11 +312,12 @@ export interface ArenaDef {
   tntPos: [number, number];
 }
 
-// Lighting tints directly inspired by maps.py (DoomShroom, Courtyard, Rampage)
+// Lighting tints directly inspired by maps.py (DoomShroom, Courtyard, Rampage, Bridgit, LakeFrigid)
 export const ARENAS: Record<ArenaId, ArenaDef> = {
   doom_shroom: {
     id: 'doom_shroom',
     nameMm: 'Doom Shroom မှိုကျွန်း',
+    nameEn: 'Doom Shroom',
     shape: 'circle',
     radiusX: 10.6,
     radiusZ: 8.6,
@@ -326,6 +332,7 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
   courtyard: {
     id: 'courtyard',
     nameMm: 'Courtyard ရဲတိုက်ကွင်း',
+    nameEn: 'Courtyard',
     shape: 'rect',
     radiusX: 10.8,
     radiusZ: 7.4,
@@ -340,6 +347,7 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
   rampage: {
     id: 'rampage',
     nameMm: 'Rampage တောင်စောင်းကွင်း',
+    nameEn: 'Rampage',
     shape: 'rect',
     radiusX: 11.2,
     radiusZ: 5.3,
@@ -350,6 +358,39 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     hemiGround: 0x6b3522,
     hasTnt: true,
     tntPos: [0, -1.5],
+  },
+  bridgit: {
+    id: 'bridgit',
+    nameMm: 'Bridgit တံတားကျဉ်းကွင်း',
+    nameEn: 'Bridgit',
+    shape: 'bridge',
+    radiusX: 12.0,
+    radiusZ: 6.4,
+    bridgeHalfZ: 2.35,
+    islandStartX: 4.4,
+    skyTheme: 'alpine',
+    fogColor: 0x9cd8f5,
+    sunColor: 0xfff9e6,
+    hemiSky: 0xe0f2fe,
+    hemiGround: 0x4b8f50,
+    hasTnt: true,
+    tntPos: [0, 0],
+  },
+  lake_frigid: {
+    id: 'lake_frigid',
+    nameMm: 'Lake Frigid ရေခဲကန်',
+    nameEn: 'Lake Frigid',
+    shape: 'circle',
+    radiusX: 11.0,
+    radiusZ: 8.6,
+    slippery: true,
+    skyTheme: 'winter',
+    fogColor: 0xcbe8f8,
+    sunColor: 0xffffff,
+    hemiSky: 0xf0f9ff,
+    hemiGround: 0x7cb8d8,
+    hasTnt: true,
+    tntPos: [0, -1.8],
   },
 };
 

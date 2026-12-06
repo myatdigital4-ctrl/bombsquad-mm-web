@@ -8,9 +8,12 @@ import {
   PowerupType,
 } from './constants';
 import {
+  getBridgePlanksTexture,
   getCharacterFaceTexture,
   getCourtyardTexture,
   getDoomShroomTexture,
+  getLakeFrigidTexture,
+  getMeadowGrassTexture,
   getPowerupBoxTexture,
   getRampageTexture,
   getSkyDomeTexture,
@@ -30,6 +33,7 @@ export interface FighterRig {
   iceMesh: THREE.Mesh;
   curseRing: THREE.Mesh;
   dizzyRing: THREE.Group;
+  bossCrown: THREE.Group;
   hpBarGroup: THREE.Group;
   hpBarFill: THREE.Mesh;
   shadow: THREE.Mesh;
@@ -355,6 +359,23 @@ export function createFighterRig(
   }
   body.add(dizzyRing);
 
+  // Golden Boss Crown (visible on Giant Boss Bots!)
+  const bossCrown = new THREE.Group();
+  bossCrown.position.y = 1.98;
+  bossCrown.visible = false;
+  const goldMat = toonMat(0xfacc15, 0.2, 0xd97706, 0.45);
+  const crownBand = addOutline(new THREE.Mesh(sharedGeo.cyl, goldMat), 1.08);
+  crownBand.scale.set(0.34, 0.14, 0.34);
+  bossCrown.add(crownBand);
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2;
+    const tip = addOutline(new THREE.Mesh(sharedGeo.cone, goldMat), 1.12);
+    tip.scale.set(0.08, 0.22, 0.08);
+    tip.position.set(Math.cos(a) * 0.26, 0.16, Math.sin(a) * 0.26);
+    bossCrown.add(tip);
+  }
+  body.add(bossCrown);
+
   // Floating 3D Health Bar (shown on damaged bots)
   const hpBarGroup = new THREE.Group();
   hpBarGroup.position.y = 2.28;
@@ -393,6 +414,7 @@ export function createFighterRig(
     iceMesh,
     curseRing,
     dizzyRing,
+    bossCrown,
     hpBarGroup,
     hpBarFill,
     shadow,
@@ -649,6 +671,34 @@ function createGiantMushroom(scale = 1): THREE.Group {
   return m;
 }
 
+/** Stylized snow-dusted winter pine tree for Lake Frigid */
+function createSnowPine(scale = 1): THREE.Group {
+  const t = new THREE.Group();
+  const trunk = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x6b4226, 0.85)), 1.08);
+  trunk.scale.set(0.45, 1.8, 0.45);
+  trunk.position.y = 0.9;
+  t.add(trunk);
+
+  const pineMat = toonMat(0x166534, 0.72);
+  const snowMat = toonMat(0xf8fafc, 0.5);
+  for (const [y, r, h] of [
+    [2.1, 1.85, 2.0],
+    [3.3, 1.45, 1.8],
+    [4.4, 1.0, 1.5],
+  ]) {
+    const cone = addOutline(new THREE.Mesh(sharedGeo.cone, pineMat), 1.04);
+    cone.scale.set(r, h, r);
+    cone.position.y = y;
+    t.add(cone);
+    const cap = new THREE.Mesh(sharedGeo.cone, snowMat);
+    cap.scale.set(r * 0.65, h * 0.48, r * 0.65);
+    cap.position.y = y + h * 0.3;
+    t.add(cap);
+  }
+  t.scale.setScalar(scale);
+  return t;
+}
+
 /** Builds a rich sunlit 3D arena + painted sky dome + background scenery */
 export function buildArenaGroup(arenaId: ArenaId): THREE.Group {
   const def = ARENAS[arenaId];
@@ -768,7 +818,7 @@ export function buildArenaGroup(arenaId: ArenaId): THREE.Group {
       tr.position.set(tx, -4.5, tz);
       group.add(tr);
     }
-  } else {
+  } else if (arenaId === 'rampage') {
     // Rampage golden canyon ledge with timber deck & guardrails
     const top = new THREE.Mesh(
       new THREE.BoxGeometry(def.radiusX * 2, 1.4, def.radiusZ * 2),
@@ -805,6 +855,93 @@ export function buildArenaGroup(arenaId: ArenaId): THREE.Group {
       mesa.scale.set(sx, sy, sz);
       mesa.position.set(rx, ry, rz);
       group.add(mesa);
+    }
+  } else if (arenaId === 'bridgit') {
+    // Bridgit: Two lush grassy islands joined by a narrow wooden suspension bridge!
+    const grassMat = new THREE.MeshStandardMaterial({ map: getMeadowGrassTexture(), roughness: 0.78 });
+    const dirtMat = toonMat(0x7c4a26, 0.9);
+    const islandW = def.radiusX - (def.islandStartX ?? 4.4);
+    const islandCenter = (def.islandStartX ?? 4.4) + islandW * 0.5;
+    for (const side of [-1, 1]) {
+      const top = addOutline(new THREE.Mesh(new THREE.BoxGeometry(islandW, 1.35, def.radiusZ * 2), grassMat), 1.015);
+      top.position.set(side * islandCenter, -0.675, 0);
+      top.receiveShadow = true;
+      group.add(top);
+
+      const base = new THREE.Mesh(new THREE.BoxGeometry(islandW * 0.88, 11, def.radiusZ * 1.8), dirtMat);
+      base.position.set(side * islandCenter, -6.8, 0);
+      group.add(base);
+
+      const tr = createStylizedTree(1.25);
+      tr.position.set(side * (def.radiusX + 2.2), -2.8, -6.5);
+      group.add(tr);
+    }
+
+    // Center narrow timber bridge
+    const bridgeW = (def.islandStartX ?? 4.4) * 2 + 0.6;
+    const bridgeD = (def.bridgeHalfZ ?? 2.35) * 2;
+    const bridge = addOutline(
+      new THREE.Mesh(
+        new THREE.BoxGeometry(bridgeW, 0.75, bridgeD),
+        new THREE.MeshStandardMaterial({ map: getBridgePlanksTexture(), roughness: 0.72 }),
+      ),
+      1.02,
+    );
+    bridge.position.set(0, -0.375, 0);
+    bridge.receiveShadow = true;
+    group.add(bridge);
+
+    // Bridge side wooden posts & rope rails
+    const postMat = toonMat(0x78350f, 0.8);
+    for (const px of [-3.8, -1.3, 1.3, 3.8]) {
+      for (const sz of [-1, 1]) {
+        const post = addOutline(new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.95, 0.28), postMat), 1.08);
+        post.position.set(px, 0.45, sz * ((def.bridgeHalfZ ?? 2.35) - 0.15));
+        post.castShadow = true;
+        group.add(post);
+      }
+    }
+  } else if (arenaId === 'lake_frigid') {
+    // Lake Frigid: Sparkling low-friction icy lake surrounded by snowy mountains & pine trees!
+    const iceTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(1, 0.95, 1.3, 48),
+      new THREE.MeshStandardMaterial({
+        map: getLakeFrigidTexture(),
+        roughness: 0.16,
+        metalness: 0.14,
+      }),
+    );
+    iceTop.scale.set(def.radiusX, 1, def.radiusZ);
+    iceTop.position.y = -0.65;
+    iceTop.receiveShadow = true;
+    group.add(iceTop);
+
+    // Crisp snowy rim bank
+    const snowRim = addOutline(
+      new THREE.Mesh(new THREE.TorusGeometry(1, 0.08, 12, 48), toonMat(0xf8fafc, 0.55)),
+      1.03,
+    );
+    snowRim.rotation.x = Math.PI / 2;
+    snowRim.scale.set(def.radiusX, def.radiusZ, 1);
+    snowRim.position.y = -0.25;
+    group.add(snowRim);
+
+    const iceShelf = new THREE.Mesh(
+      new THREE.CylinderGeometry(def.radiusX * 0.85, 5.0, 12, 28),
+      toonMat(0x38bdf8, 0.5),
+    );
+    iceShelf.position.y = -7.2;
+    group.add(iceShelf);
+
+    for (const [px, py, pz, s] of [
+      [-11.8, -3.2, -9.2, 1.35],
+      [11.8, -3.0, -9.5, 1.4],
+      [-14.5, -5.0, 2.8, 1.2],
+      [14.5, -4.8, 3.2, 1.25],
+    ]) {
+      const pine = createSnowPine(s);
+      pine.position.set(px, py, pz);
+      group.add(pine);
     }
   }
 

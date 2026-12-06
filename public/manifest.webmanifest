@@ -1,0 +1,18 @@
+{
+  "name": "BombSquad MM — 3D ဗုံးပစ်တိုက်ပွဲ",
+  "short_name": "BombSquad MM",
+  "description": "BombSquad 1.8.11 3D WebGL Arena Game in Myanmar powered by Myat Digital & Supabase",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0f0a21",
+  "theme_color": "#120d26",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

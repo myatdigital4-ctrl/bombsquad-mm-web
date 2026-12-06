@@ -12,6 +12,8 @@
       content="BombSquad 1.8.11 စတိုင် မြန်မာ 3D Web ဂိမ်း — Browser ထဲမှာ တိုက်ရိုက်ကစားပြီး Myat Digital Supabase Leaderboard မှာ ယှဉ်ပြိုင်ပါ။"
     />
     <meta name="theme-color" content="#120d26" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -97,15 +99,29 @@
         <div id="banner-sub" class="banner-sub"></div>
       </div>
 
+      <!-- Active Boss HP Bar -->
+      <div id="boss-bar" class="boss-bar hidden" aria-live="polite">
+        <div class="boss-bar-header">
+          <span id="boss-name">👑 BOSS</span>
+        </div>
+        <div class="boss-track">
+          <div id="boss-hp-fill" class="boss-hp-fill" style="width: 100%"></div>
+          <div id="boss-shield-fill" class="boss-shield-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Active Powerup Buff Timers -->
+      <div id="buff-bar" class="buff-bar" aria-live="polite"></div>
+
+      <!-- FFA Kill Feed -->
+      <div id="kill-feed" class="kill-feed" aria-hidden="true"></div>
+
       <!-- Main Menu Overlay (Lobby over live rotating 3D arena) -->
       <main id="menu-overlay" class="menu-overlay">
         <section class="menu-card">
           <div class="menu-hero">
-            <span class="version-chip">BombSquad 1.8.11 Logic Port • Myat Digital</span>
+            <span class="version-chip">BombSquad 1.8.11 • v3 Sunlit 3D • Myat Digital</span>
             <h1 class="hero-title" data-i18n="heroTitle">ဗုံးပစ်တိုက်ပွဲ 3D</h1>
-            <p class="hero-desc" data-i18n="heroDesc">
-              Doom Shroom၊ Courtyard နဲ့ Rampage ကွင်းတွေပေါ်မှာ ရန်သူလှိုင်းတွေကို ဗုံးပစ်၊ လက်သီးထိုး၊ ကိုင်မြှောက်လွှင့်ပစ်ပြီး Supabase အဆင့်ဇယား ထိပ်ဆုံးတက်ပါ။
-            </p>
           </div>
 
           <div class="menu-grid">
@@ -138,7 +154,14 @@
                   <span class="mode-emoji">🚩</span>
                   <div>
                     <strong data-i18n="modeKoth">တောင်ကုန်းဘုရင် (King of the Hill)</strong>
-                    <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်းကို ၃၀ စက္ကန့် ထိန်းသိမ်းပါ</small>
+                    <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်း ၃၀ စက္ကန့်</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card span-2" data-mode="ffa">
+                  <span class="mode-emoji">⚔️</span>
+                  <div>
+                    <strong data-i18n="modeFfa">လွတ်လပ်တိုက်ပွဲ (FFA Brawl)</strong>
+                    <small data-i18n="modeFfaDesc">Bridgit • 10 KO အရင်ပြည့်သူ အနိုင်!</small>
                   </div>
                 </button>
               </div>
@@ -152,6 +175,19 @@
                   <button type="button" class="preset-pill" data-preset="pro" data-i18n="presetPro">ပရို</button>
                   <button type="button" class="preset-pill" data-preset="uber" data-i18n="presetUber">အထူးခက်</button>
                   <button type="button" class="preset-pill" data-preset="endless" data-i18n="presetEndless">အဆုံးမဲ့</button>
+                </div>
+              </div>
+
+              <!-- Arena Map Picker -->
+              <div class="preset-row">
+                <span class="preset-label" data-i18n="mapLabel">ကွင်း:</span>
+                <div class="preset-pills" id="map-selector">
+                  <button type="button" class="preset-pill active" data-map="auto" data-i18n="mapAuto">အလိုအလျောက်</button>
+                  <button type="button" class="preset-pill" data-map="doom_shroom">🍄 Doom Shroom</button>
+                  <button type="button" class="preset-pill" data-map="courtyard">🏰 Courtyard</button>
+                  <button type="button" class="preset-pill" data-map="rampage">🌋 Rampage</button>
+                  <button type="button" class="preset-pill" data-map="bridgit">🌉 Bridgit</button>
+                  <button type="button" class="preset-pill" data-map="lake_frigid">❄️ Lake Frigid</button>
                 </div>
               </div>
             </div>
@@ -274,7 +310,8 @@
         <button type="button" class="lb-tab active" data-lb-mode="onslaught" data-i18n="modeOnslaughtShort">ရန်သူလှိုင်း</button>
         <button type="button" class="lb-tab" data-lb-mode="last_stand" data-i18n="modeLastStandShort">နောက်ဆုံးခံတပ်</button>
         <button type="button" class="lb-tab" data-lb-mode="meteor_shower" data-i18n="modeMeteorShort">ကြယ်မိုးဗုံး</button>
-        <button type="button" class="lb-tab" data-lb-mode="king_of_the_hill" data-i18n="modeKothShort">တောင်ကုန်းဘုရင်</button>
+        <button type="button" class="lb-tab" data-lb-mode="king_of_the_hill" data-i18n="modeKothShort">တောင်ကုန်း</button>
+        <button type="button" class="lb-tab" data-lb-mode="ffa" data-i18n="modeFfaShort">FFA</button>
       </div>
       <div id="leaderboard-list" class="lb-list">
         <p class="lb-empty" data-i18n="loading">ခဏစောင့်ပါ...</p>

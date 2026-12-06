@@ -13,6 +13,7 @@ import {
   DEFAULT_POWERUP_INTERVAL,
   GameMode,
   LAST_STAND_SPAWN_TABLE,
+  MapChoice,
   ONSLAUGHT_WAVES,
   OnslaughtPreset,
   PLAYABLE_CHARACTERS,
@@ -31,7 +32,21 @@ import {
   createPowerupMesh,
   createSpawnerPortal,
 } from './meshes';
+import { getScorchTexture } from './textures';
 import { t } from '../i18n/mm';
+
+export interface ActiveBuff {
+  icon: string;
+  secs: number;
+  pct: number;
+  color: string;
+}
+
+export interface BossHudInfo {
+  name: string;
+  hpPct: number;
+  shieldPct: number;
+}
 
 export interface HudSnapshot {
   score: number;
@@ -42,6 +57,8 @@ export interface HudSnapshot {
   bombIcon: string;
   bombInfo: string;
   cursedTimer: number | null;
+  buffs: ActiveBuff[];
+  boss: BossHudInfo | null;
 }
 
 export interface MatchResult {
@@ -57,6 +74,7 @@ export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onBanner: (title: string, sub?: string, durationMs?: number) => void;
   onPopup: (screenX: number, screenY: number, text: string, color?: string) => void;
+  onKillFeed?: (text: string) => void;
   onMatchEnd: (result: MatchResult) => void;
 }
 
@@ -64,6 +82,9 @@ interface FighterEntity {
   id: number;
   isPlayer: boolean;
   isMenuDemo?: boolean;
+  isFfaRival?: boolean;
+  isBoss?: boolean;
+  displayName: string;
   archetype?: BotArchetype;
   rig: FighterRig;
   pos: THREE.Vector3;
@@ -212,9 +233,13 @@ export class BombSquadEngine {
   private matchEnded = false;
   private cameraShake = 0;
   private hitStopTimer = 0;
+  private slowMoKillTimer = 0;
   private menuOrbitAngle = 0;
   private comboCount = 0;
   private comboTimer = 0;
+  private ffaTargetKills = 10;
+  private ffaRespawnTimer = 0;
+  private ambientSpawnAccum = 0;
 
   // Entities
   private player: FighterEntity | null = null;
@@ -261,6 +286,9 @@ export class BombSquadEngine {
   private bombPressed = false;
   private hudSyncAccum = 0;
   private aimReticle: THREE.Mesh | null = null;
+  private aimArcDots: THREE.Mesh[] = [];
+  private grabHighlight: THREE.Mesh | null = null;
+  private lastKillerName = '';
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -351,17 +379,19 @@ export class BombSquadEngine {
     this.renderer.setSize(w, h, false);
   }
 
-  public previewArenaForMode(mode: GameMode, preset: OnslaughtPreset): void {
-    const arenaId = this.resolveArena(mode, preset);
+  public previewArenaForMode(mode: GameMode, preset: OnslaughtPreset, mapChoice: MapChoice = 'auto'): void {
+    const arenaId = this.resolveArena(mode, preset, mapChoice);
     if (this.arenaDef.id !== arenaId) {
       this.loadArena(arenaId);
       if (this.inMenu) this.startMenuAttractBattle();
     }
   }
 
-  private resolveArena(mode: GameMode, preset: OnslaughtPreset): ArenaId {
+  private resolveArena(mode: GameMode, preset: OnslaughtPreset, mapChoice: MapChoice = 'auto'): ArenaId {
+    if (mapChoice !== 'auto') return mapChoice;
     if (mode === 'last_stand' || mode === 'meteor_shower') return 'rampage';
     if (mode === 'king_of_the_hill') return 'doom_shroom';
+    if (mode === 'ffa') return 'bridgit';
     if (preset === 'rookie' || preset === 'uber') return 'courtyard';
     return 'doom_shroom';
   }
@@ -406,6 +436,12 @@ export class BombSquadEngine {
       this.scene.remove(this.aimReticle);
       this.aimReticle = null;
     }
+    for (const d of this.aimArcDots) this.scene.remove(d);
+    this.aimArcDots = [];
+    if (this.grabHighlight) {
+      this.scene.remove(this.grabHighlight);
+      this.grabHighlight = null;
+    }
     this.bots = [];
     this.bombs = [];
     this.powerups = [];
@@ -441,7 +477,12 @@ export class BombSquadEngine {
     this.demoRespawnTimer = 2.0;
   }
 
-  public startMatch(mode: GameMode, preset: OnslaughtPreset, character: CharacterDef): void {
+  public startMatch(
+    mode: GameMode,
+    preset: OnslaughtPreset,
+    character: CharacterDef,
+    mapChoice: MapChoice = 'auto',
+  ): void {
     sound.unlock();
     this.clearEntities();
     this.mode = mode;
@@ -458,6 +499,7 @@ export class BombSquadEngine {
     this.matchElapsed = 0;
     this.cameraShake = 0;
     this.hitStopTimer = 0;
+    this.slowMoKillTimer = 0;
     this.lastPowerupType = null;
     this.waveHurtFlag = false;
     this.timeScale = mode === 'last_stand' ? 0.62 : 1.0;
@@ -466,26 +508,48 @@ export class BombSquadEngine {
       mode === 'last_stand' ? 'epic' : mode === 'meteor_shower' ? 'survival' : 'onslaught',
     );
 
-    const arenaId = this.resolveArena(mode, preset);
+    const arenaId = this.resolveArena(mode, preset, mapChoice);
     this.loadArena(arenaId);
 
+    const spawnPos = arenaId === 'bridgit' ? new THREE.Vector3(-7.2, 1.2, 0) : new THREE.Vector3(0, 1.2, 2.2);
     this.player = this.spawnFighter({
       isPlayer: true,
+      displayName: character.nameMm,
       color: character.color,
       highlight: character.highlight,
       style: character.style,
-      pos: new THREE.Vector3(0, 1.2, 2.2),
+      pos: spawnPos,
       hp: 150,
     });
 
-    // Subtle glowing aim landing indicator when player holds a bomb
+    // 3D Parabolic Aim Trajectory Beads + Fuse-Reactive Landing Reticle
     this.aimReticle = new THREE.Mesh(
-      new THREE.RingGeometry(0.45, 0.72, 24),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+      new THREE.RingGeometry(0.45, 0.78, 28),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
     );
     this.aimReticle.rotation.x = -Math.PI / 2;
     this.aimReticle.visible = false;
     this.scene.add(this.aimReticle);
+
+    const dotGeo = new THREE.SphereGeometry(0.11, 8, 6);
+    for (let i = 0; i < 8; i++) {
+      const dot = new THREE.Mesh(
+        dotGeo,
+        new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.85 - i * 0.06 }),
+      );
+      dot.visible = false;
+      this.scene.add(dot);
+      this.aimArcDots.push(dot);
+    }
+
+    // Golden Grab-Range Highlight Ring (shows grabbable bots / TNT / bombs!)
+    this.grabHighlight = new THREE.Mesh(
+      new THREE.RingGeometry(0.75, 0.98, 28),
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    this.grabHighlight.rotation.x = -Math.PI / 2;
+    this.grabHighlight.visible = false;
+    this.scene.add(this.grabHighlight);
 
     if (mode === 'onslaught') {
       this.powerupTimer = 3.2;
@@ -515,13 +579,22 @@ export class BombSquadEngine {
       this.kothTickAccum = 0;
       this.kothSpawnTimer = 1.0;
       this.kothFlag = createKothFlag();
-      this.kothFlag.group.position.set(0, 0, -0.5);
+      this.kothFlag.group.position.set(0, 0, arenaId === 'bridgit' ? 0 : -0.5);
       this.scene.add(this.kothFlag.group);
       this.spawnTntCrate();
       this.callbacks.onBanner(t('kothBanner'), t('kothSub'), 2600);
       sound.playWaveHorn(false);
       this.queueBotWithPortal('BrawlerBot');
       this.queueBotWithPortal('BomberBot');
+    } else if (mode === 'ffa') {
+      this.powerupTimer = 3.5;
+      this.ffaTargetKills = 10;
+      this.ffaRespawnTimer = 0;
+      this.spawnTntCrate();
+      this.callbacks.onBanner(t('ffaBanner'), t('ffaSub'), 2600);
+      sound.playWaveHorn(false);
+      const rivals: BotArchetypeId[] = ['BrawlerBot', 'BomberBot', 'TriggerBot', 'StickyBot', 'ChargerBot'];
+      rivals.forEach((r) => this.queueBotWithPortal(r));
     }
 
     this.emitHud();
@@ -607,6 +680,9 @@ export class BombSquadEngine {
   private spawnFighter(opts: {
     isPlayer: boolean;
     isMenuDemo?: boolean;
+    isFfaRival?: boolean;
+    isBoss?: boolean;
+    displayName?: string;
     color: number;
     highlight: number;
     style: CharacterDef['style'];
@@ -615,6 +691,10 @@ export class BombSquadEngine {
     archetype?: BotArchetype;
   }): FighterEntity {
     const rig = createFighterRig(opts.color, opts.highlight, opts.style, opts.isPlayer);
+    if (opts.isBoss) {
+      rig.root.scale.setScalar(1.42);
+      rig.bossCrown.visible = true;
+    }
     rig.root.position.copy(opts.pos);
     this.scene.add(rig.root);
 
@@ -623,15 +703,18 @@ export class BombSquadEngine {
       id: this.nextEntityId++,
       isPlayer: opts.isPlayer,
       isMenuDemo: opts.isMenuDemo,
+      isFfaRival: opts.isFfaRival,
+      isBoss: opts.isBoss,
+      displayName: opts.displayName ?? arch?.nameMm ?? 'Fighter',
       archetype: arch,
       rig,
       pos: opts.pos.clone(),
       vel: new THREE.Vector3(),
       facingAngle: opts.isPlayer ? 0 : Math.PI,
-      hp: opts.hp,
-      maxHp: opts.hp,
-      shield: arch?.shield ? 65 : 0,
-      maxShield: 65,
+      hp: opts.isBoss ? 280 : opts.hp,
+      maxHp: opts.isBoss ? 280 : opts.hp,
+      shield: opts.isBoss ? 100 : arch?.shield ? 65 : 0,
+      maxShield: opts.isBoss ? 100 : 65,
       alive: true,
       onGround: false,
       stunTimer: 0,
@@ -668,12 +751,20 @@ export class BombSquadEngine {
   }
 
   /** Authentic BombSquad Spawner (spawner.py): pulsing red portal for 1.0s, then drops bot in! */
-  private queueBotWithPortal(archetypeId: BotArchetypeId): void {
-    const angle = Math.random() * Math.PI * 2;
-    const rx = this.arenaDef.radiusX * 0.74;
-    const rz = this.arenaDef.radiusZ * 0.72;
-    let sx = Math.cos(angle) * rx;
-    let sz = Math.sin(angle) * rz;
+  private queueBotWithPortal(archetypeId: BotArchetypeId, isBoss = false): void {
+    let sx = 0;
+    let sz = 0;
+    if (this.arenaDef.shape === 'bridge') {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      sx = side * (6.2 + Math.random() * 3.8);
+      sz = (Math.random() * 2 - 1) * (this.arenaDef.radiusZ * 0.7);
+    } else {
+      const angle = Math.random() * Math.PI * 2;
+      const rx = this.arenaDef.radiusX * 0.72;
+      const rz = this.arenaDef.radiusZ * 0.7;
+      sx = Math.cos(angle) * rx;
+      sz = Math.sin(angle) * rz;
+    }
 
     if (this.player) {
       const d = Math.hypot(sx - this.player.pos.x, sz - this.player.pos.z);
@@ -684,6 +775,7 @@ export class BombSquadEngine {
     }
 
     const portalMesh = createSpawnerPortal();
+    if (isBoss) portalMesh.scale.setScalar(1.55);
     const pos = new THREE.Vector3(sx, 0, sz);
     portalMesh.position.copy(pos);
     this.scene.add(portalMesh);
@@ -694,24 +786,35 @@ export class BombSquadEngine {
       pos,
       mesh: portalMesh,
       timer: 0,
-      duration: 1.0,
+      duration: isBoss ? 1.35 : 0.95,
     });
+    if (isBoss) {
+      (this.spawners[this.spawners.length - 1] as SpawnerBeacon & { isBoss?: boolean }).isBoss = true;
+    }
   }
 
-  private finalizePortalSpawn(sp: SpawnerBeacon): void {
+  private finalizePortalSpawn(sp: SpawnerBeacon & { isBoss?: boolean }): void {
     const arch = BOT_ARCHETYPES[sp.type];
+    const isBoss = Boolean(sp.isBoss);
     const bot = this.spawnFighter({
       isPlayer: false,
-      color: arch.color,
-      highlight: arch.highlight,
+      isFfaRival: this.mode === 'ffa',
+      isBoss,
+      displayName: isBoss ? `${t('bossPrefix')} ${arch.nameMm}` : arch.nameMm,
+      color: isBoss ? 0xdc2626 : arch.color,
+      highlight: isBoss ? 0xfacc15 : arch.highlight,
       style: arch.style,
-      pos: new THREE.Vector3(sp.pos.x, 1.4, sp.pos.z),
+      pos: new THREE.Vector3(sp.pos.x, 1.5, sp.pos.z),
       hp: arch.hp,
       archetype: arch,
     });
     bot.vel.y = 3.2;
     this.bots.push(bot);
-    this.spawnCubeDebris(sp.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff4d6d, 6);
+    this.spawnCubeDebris(sp.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), isBoss ? 0xfacc15 : 0xff4d6d, isBoss ? 14 : 6);
+    if (isBoss && !this.inMenu) {
+      this.callbacks.onBanner(`👑 ${bot.displayName}`, t('bossSub'), 2400);
+      this.emitHud();
+    }
   }
 
   // ===== PLAYER ACTIONS =====
@@ -847,13 +950,17 @@ export class BombSquadEngine {
     attacker.vel.z += dirZ * (isSpinPunch ? 4.8 : 3.4);
     if (!this.inMenu) sound.playPunch(hasGloves || isSpinPunch);
 
-    const targets = attacker.isMenuDemo
-      ? this.bots.filter((b) => b.id !== attacker.id)
-      : attacker.isPlayer
-        ? this.bots
-        : this.player
-          ? [this.player]
-          : [];
+    const targets =
+      attacker.isMenuDemo || attacker.isFfaRival
+        ? [
+            ...(this.player && this.player.alive && this.player.id !== attacker.id ? [this.player] : []),
+            ...this.bots.filter((b) => b.id !== attacker.id),
+          ]
+        : attacker.isPlayer
+          ? this.bots
+          : this.player
+            ? [this.player]
+            : [];
 
     const speedBonus = Math.min(1.9, 1 + speed * 0.13);
     const reach = attacker.isPlayer ? (hasGloves ? 2.45 : 2.1) : hasGloves ? 1.95 : 1.7;
@@ -883,6 +990,7 @@ export class BombSquadEngine {
         new THREE.Vector3(nx * knock, attacker.isPlayer ? 6.8 : 4.2, nz * knock),
         attacker.isPlayer,
         true,
+        attacker.displayName,
       );
       if (target.isPlayer) {
         if (target.stunImmuneTimer <= 0) {
@@ -1143,7 +1251,14 @@ export class BombSquadEngine {
         dir.z * knockSpeed,
       );
 
-      this.damageFighter(f, spec.damage * falloff * dmgMult, impulse, bomb.fromPlayer || bomb.type === 'tnt', false);
+      this.damageFighter(
+        f,
+        spec.damage * falloff * dmgMult,
+        impulse,
+        bomb.fromPlayer || bomb.type === 'tnt',
+        false,
+        bomb.fromPlayer ? this.player?.displayName : undefined,
+      );
 
       if (bomb.type === 'ice' && f.alive && f.shield <= 0 && !isSelfBomb) {
         f.freezeTimer = f.isPlayer ? 2.2 : 4.2;
@@ -1181,11 +1296,16 @@ export class BombSquadEngine {
     f: FighterEntity,
     amount: number,
     impulse: THREE.Vector3,
-    _byPlayer: boolean,
+    byPlayer: boolean,
     isPunch: boolean,
+    attackerName?: string,
   ): void {
     if (!f.alive) return;
     if (f.invincibleTimer > 0 && f.isPlayer) return;
+    if (attackerName) this.lastKillerName = attackerName;
+    if (f.isBoss) {
+      impulse.multiplyScalar(0.55); // Bosses have weighty knockback resistance!
+    }
 
     f.vel.add(impulse);
     f.onGround = false;
@@ -1248,15 +1368,45 @@ export class BombSquadEngine {
       sound.playExplosion('mine');
       this.finishMatch(false);
     } else {
+      const wasBoss = Boolean(f.isBoss);
+      const isLastInWave =
+        this.mode === 'onslaught' &&
+        this.pendingWaveSpawns.length === 0 &&
+        this.spawners.length === 0 &&
+        this.bots.filter((b) => b.alive).length === 0;
+
       this.kills++;
       this.comboCount++;
-      this.comboTimer = 2.6;
-      const comboBonus = this.comboCount >= 3 ? 120 : this.comboCount === 2 ? 50 : 0;
-      const pts = 100 * f.pointsMult + (fellOffCliff ? 50 : 0) + comboBonus;
+      this.comboTimer = 2.8;
+      const comboBonus = this.comboCount >= 3 ? 140 : this.comboCount === 2 ? 50 : 0;
+      const bossBonus = wasBoss ? 500 : 0;
+      const pts = 100 * f.pointsMult + (fellOffCliff ? 50 : 0) + comboBonus + bossBonus;
       this.score += pts;
 
-      const label =
-        this.comboCount >= 3
+      // Cinematic Slow-Mo Kill-Cam on Boss KO, Wave Final KO, or Triple Kill!
+      if (wasBoss || isLastInWave || this.comboCount >= 3) {
+        this.slowMoKillTimer = 0.42;
+      }
+
+      // Boss drops 2 guaranteed celebratory powerups!
+      if (wasBoss) {
+        this.spawnRandomPowerup();
+        this.spawnRandomPowerup();
+      }
+
+      if (this.mode === 'ffa') {
+        const killer = this.lastKillerName || this.player?.displayName || 'Player';
+        this.callbacks.onKillFeed?.(`${killer} 💥 ${f.displayName}`);
+        if (this.kills >= this.ffaTargetKills) {
+          this.score += 500;
+          sound.playWaveHorn(true);
+          this.finishMatch(true);
+        }
+      }
+
+      const label = wasBoss
+        ? `👑 BOSS KO! +${pts}`
+        : this.comboCount >= 3
           ? `${t('tripleKill')} +${pts}`
           : this.comboCount === 2
             ? `${t('doubleKill')} +${pts}`
@@ -1266,7 +1416,7 @@ export class BombSquadEngine {
       this.spawnPopupAt(
         f.pos.clone().setY(Math.max(0.8, f.pos.y)),
         label,
-        this.comboCount >= 2 ? '#ff5b45' : fellOffCliff ? '#2ce4ff' : '#ffd166',
+        wasBoss ? '#facc15' : this.comboCount >= 2 ? '#ff5b45' : fellOffCliff ? '#2ce4ff' : '#ffd166',
       );
       this.emitHud();
     }
@@ -1394,6 +1544,12 @@ export class BombSquadEngine {
       this.pendingWaveSpawns.push({ type, delay: 0.35 + idx * 0.65 });
     });
 
+    // Spawn a Giant Crowned Boss Bot on Wave 3, 6, 9... in Onslaught!
+    if (waveNum % 3 === 0) {
+      const bossType: BotArchetypeId = waveNum >= 6 ? 'ChargerBotProShielded' : 'BrawlerBotProShielded';
+      this.queueBotWithPortal(bossType, true);
+    }
+
     const totalWaves = this.preset === 'endless' ? '∞' : ONSLAUGHT_WAVES[this.preset].length;
     this.callbacks.onBanner(`${t('waveBanner')} ${waveNum} / ${totalWaves}`, this.arenaDef.nameMm, 2000);
     sound.playWaveHorn(false);
@@ -1515,7 +1671,12 @@ export class BombSquadEngine {
       if (this.hitStopTimer > 0) {
         this.hitStopTimer -= rawDt;
       } else {
-        const dt = rawDt * this.timeScale;
+        let activeScale = this.timeScale;
+        if (this.slowMoKillTimer > 0) {
+          this.slowMoKillTimer -= rawDt;
+          activeScale = Math.min(activeScale, 0.32);
+        }
+        const dt = rawDt * activeScale;
         this.stepSimulation(dt);
       }
       this.updateCamera(rawDt);
@@ -1582,7 +1743,11 @@ export class BombSquadEngine {
         this.stepMeteorShower(dt);
       } else if (this.mode === 'king_of_the_hill') {
         this.stepKingOfTheHill(dt);
+      } else if (this.mode === 'ffa') {
+        this.stepFfaBrawl(dt);
       }
+
+      this.stepAmbientVfx(dt);
 
       if (this.tntRespawnTimer > 0) {
         this.tntRespawnTimer -= dt;
@@ -1747,6 +1912,49 @@ export class BombSquadEngine {
     }
   }
 
+  /** Free-For-All Arena Brawl (deathmatch.py): Rivals fight each other + you! */
+  private stepFfaBrawl(dt: number): void {
+    if (this.bots.length + this.spawners.length < 5) {
+      this.ffaRespawnTimer -= dt;
+      if (this.ffaRespawnTimer <= 0) {
+        const pool: BotArchetypeId[] = ['BomberBot', 'BrawlerBot', 'TriggerBot', 'StickyBot', 'ChargerBot', 'BomberBotPro'];
+        this.queueBotWithPortal(pool[Math.floor(Math.random() * pool.length)]);
+        this.ffaRespawnTimer = 2.0;
+      }
+    }
+  }
+
+  /** Live ambient atmosphere particles per arena (snowflakes, golden fireflies, embers) */
+  private stepAmbientVfx(dt: number): void {
+    if (this.quality === 'low') return;
+    this.ambientSpawnAccum += dt;
+    const interval = this.arenaDef.id === 'lake_frigid' ? 0.08 : 0.28;
+    if (this.ambientSpawnAccum < interval) return;
+    this.ambientSpawnAccum = 0;
+
+    const isSnow = this.arenaDef.id === 'lake_frigid';
+    const isEmber = this.arenaDef.id === 'rampage' || this.arenaDef.id === 'courtyard';
+    const color = isSnow ? 0xffffff : isEmber ? 0xff9f43 : 0xfef08a;
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: isSnow ? 0.85 : 0.72 });
+    const m = new THREE.Mesh(sharedVfxGeo.sphere, mat);
+    const x = (Math.random() * 2 - 1) * (this.arenaDef.radiusX + 1.5);
+    const z = (Math.random() * 2 - 1) * (this.arenaDef.radiusZ + 1.5);
+    const y = isSnow ? 10.5 : isEmber ? 0.2 : 0.8 + Math.random() * 2.5;
+    m.position.set(x, y, z);
+    this.scene.add(m);
+
+    this.particles.push({
+      mesh: m,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 0.9, isSnow ? -2.4 : 0.8 + Math.random() * 0.8, (Math.random() - 0.5) * 0.9),
+      rotVel: new THREE.Vector3(),
+      age: 0,
+      maxAge: isSnow ? 4.2 : 2.6,
+      scaleStart: isSnow ? 0.26 : 0.18,
+      scaleEnd: 0.05,
+      gravityMult: 0,
+    });
+  }
+
   private stepPlayerInput(p: FighterEntity, dt: number): void {
     if (p.stunTimer > 0 || p.freezeTimer > 0) return;
 
@@ -1761,31 +1969,92 @@ export class BombSquadEngine {
     const len = Math.hypot(mx, mz);
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
     const baseSpeed = p.heldFighter ? 5.0 : sprinting ? 8.2 : 6.0;
+    const isIce = Boolean(this.arenaDef.slippery);
 
     if (len > 0.08) {
       const nx = mx / Math.max(1, len);
       const nz = mz / Math.max(1, len);
-      // Responsive air control so players can recover from ledges fairly!
-      const accel = p.onGround ? 32 : 19;
+      // Real Lake Frigid slippery ice physics (maps.py) vs crisp normal traction!
+      const accel = p.onGround ? (isIce ? 5.2 : 32) : 19;
       p.vel.x += (nx * baseSpeed - p.vel.x) * Math.min(1, accel * dt);
       p.vel.z += (nz * baseSpeed - p.vel.z) * Math.min(1, accel * dt);
       p.facingAngle = Math.atan2(nx, nz);
     } else if (p.onGround) {
-      const drag = Math.exp(-10 * dt);
+      const drag = Math.exp(-(isIce ? 1.4 : 10) * dt);
       p.vel.x *= drag;
       p.vel.z *= drag;
     }
 
-    // Update bomb throw landing reticle when player is holding a bomb
+    // 3D Parabolic Aim Trajectory Arc + Fuse-Reactive Landing Reticle!
     if (this.aimReticle) {
       if (p.heldBomb && !p.heldBomb.exploded) {
         const dirX = Math.sin(p.facingAngle);
         const dirZ = Math.cos(p.facingAngle);
-        const reachDist = 4.6 + Math.hypot(p.vel.x, p.vel.z) * 0.45;
-        this.aimReticle.position.set(p.pos.x + dirX * reachDist, 0.05, p.pos.z + dirZ * reachDist);
+        const moveBoost = Math.hypot(p.vel.x, p.vel.z);
+        const power = 9.2 + moveBoost * 0.75;
+        const vx = dirX * power + p.vel.x * 0.25;
+        const vy = 5.8 + moveBoost * 0.2;
+        const vz = dirZ * power + p.vel.z * 0.25;
+        const sx = p.pos.x + dirX * 0.72;
+        const sy = p.pos.y + 1.4;
+        const sz = p.pos.z + dirZ * 0.72;
+
+        // Solve sy + vy*t - 0.5*G*t^2 = 0 for exact flight time
+        const disc = vy * vy + 2 * GRAVITY * sy;
+        const tLand = (vy + Math.sqrt(Math.max(0, disc))) / GRAVITY;
+
+        const fuse = p.heldBomb.fuseLeft ?? 3.0;
+        const arcColor = fuse < 0.85 ? 0xff3b30 : fuse < 1.5 ? 0xfacc15 : 0x38bdf8;
+        (this.aimReticle.material as THREE.MeshBasicMaterial).color.setHex(arcColor);
+        this.aimReticle.position.set(sx + vx * tLand, 0.05, sz + vz * tLand);
+        this.aimReticle.scale.setScalar(fuse < 0.85 ? 1.1 + Math.sin(performance.now() * 0.03) * 0.2 : 1.0);
         this.aimReticle.visible = true;
+
+        this.aimArcDots.forEach((dot, idx) => {
+          const frac = (idx + 1) / (this.aimArcDots.length + 1);
+          const tt = tLand * frac;
+          dot.position.set(sx + vx * tt, Math.max(0.15, sy + vy * tt - 0.5 * GRAVITY * tt * tt), sz + vz * tt);
+          (dot.material as THREE.MeshBasicMaterial).color.setHex(arcColor);
+          dot.visible = true;
+        });
       } else {
         this.aimReticle.visible = false;
+        for (const dot of this.aimArcDots) dot.visible = false;
+      }
+    }
+
+    // Golden Grab-Range Highlight Ring under nearest grabbable bot / TNT / bomb
+    if (this.grabHighlight) {
+      if (p.heldBomb || p.heldFighter || this.mode === 'meteor_shower') {
+        this.grabHighlight.visible = false;
+      } else {
+        let bestPos: THREE.Vector3 | null = null;
+        let bestD = 2.25;
+        for (const b of this.bombs) {
+          if (b.exploded || b.heldBy || b.stuckTo || b.type === 'land_mine') continue;
+          const d = b.pos.distanceTo(p.pos);
+          if (d < bestD) {
+            bestD = d;
+            bestPos = b.pos;
+          }
+        }
+        if (!bestPos) {
+          for (const bot of this.bots) {
+            if (!bot.alive || bot.carriedBy || bot.isBoss) continue;
+            const d = bot.pos.distanceTo(p.pos);
+            if (d < bestD) {
+              bestD = d;
+              bestPos = bot.pos;
+            }
+          }
+        }
+        if (bestPos) {
+          this.grabHighlight.position.set(bestPos.x, 0.06, bestPos.z);
+          this.grabHighlight.rotation.z += dt * 3;
+          this.grabHighlight.visible = true;
+        } else {
+          this.grabHighlight.visible = false;
+        }
       }
     }
   }
@@ -1794,11 +2063,13 @@ export class BombSquadEngine {
     const arch = bot.archetype;
     if (!arch || bot.stunTimer > 0 || bot.freezeTimer > 0 || bot.carriedBy) return;
 
-    // Pick target: in live menu demo, bots fight each other! Otherwise target player (or KOTH hill)
+    // Pick target: in live menu demo or FFA Brawl, bots fight nearest fighter (including other bots!)
     let targetPos: THREE.Vector3 | null = null;
-    if (bot.isMenuDemo) {
+    if (bot.isMenuDemo || bot.isFfaRival) {
       let bestDist = Infinity;
-      for (const other of this.bots) {
+      const candidates =
+        bot.isFfaRival && this.player && this.player.alive ? [this.player, ...this.bots] : this.bots;
+      for (const other of candidates) {
         if (other.id === bot.id || !other.alive) continue;
         const d = other.pos.distanceTo(bot.pos);
         if (d < bestDist) {
@@ -2269,15 +2540,16 @@ export class BombSquadEngine {
 
   private spawnScorch(x: number, z: number, radius: number, isIce: boolean): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: isIce ? 0xbae6fd : 0x1a1410,
+      map: getScorchTexture(isIce),
       transparent: true,
-      opacity: isIce ? 0.55 : 0.44,
+      opacity: isIce ? 0.78 : 0.72,
       depthWrite: false,
     });
     const m = new THREE.Mesh(sharedVfxGeo.scorch, mat);
     m.rotation.x = -Math.PI / 2;
+    m.rotation.z = Math.random() * Math.PI * 2;
     m.position.set(x, 0.025, z);
-    m.scale.setScalar(radius);
+    m.scale.setScalar(radius * 1.15);
     this.scene.add(m);
     this.scorches.push({ mesh: m, age: 0, maxAge: 10.0 });
   }
@@ -2365,12 +2637,29 @@ export class BombSquadEngine {
       const nz = z / this.arenaDef.radiusZ;
       return nx * nx + nz * nz <= 1.0;
     }
+    if (this.arenaDef.shape === 'bridge') {
+      const absX = Math.abs(x);
+      const absZ = Math.abs(z);
+      if (absX > this.arenaDef.radiusX) return false;
+      const startX = this.arenaDef.islandStartX ?? 4.4;
+      const bridgeZ = this.arenaDef.bridgeHalfZ ?? 2.35;
+      if (absX >= startX) return absZ <= this.arenaDef.radiusZ;
+      return absZ <= bridgeZ;
+    }
     return Math.abs(x) <= this.arenaDef.radiusX && Math.abs(z) <= this.arenaDef.radiusZ;
   }
 
   private arenaEdgeRatio(x: number, z: number): number {
     if (this.arenaDef.shape === 'circle') {
       return Math.hypot(x / this.arenaDef.radiusX, z / this.arenaDef.radiusZ);
+    }
+    if (this.arenaDef.shape === 'bridge') {
+      const absX = Math.abs(x);
+      const absZ = Math.abs(z);
+      const startX = this.arenaDef.islandStartX ?? 4.4;
+      const bridgeZ = this.arenaDef.bridgeHalfZ ?? 2.35;
+      if (absX < startX) return absZ / bridgeZ;
+      return Math.max(absX / this.arenaDef.radiusX, absZ / this.arenaDef.radiusZ);
     }
     return Math.max(Math.abs(x) / this.arenaDef.radiusX, Math.abs(z) / this.arenaDef.radiusZ);
   }
@@ -2398,13 +2687,42 @@ export class BombSquadEngine {
         ? Math.floor(this.matchElapsed)
         : this.mode === 'king_of_the_hill'
           ? this.kothHoldRemaining
-          : this.wave;
+          : this.mode === 'ffa'
+            ? this.kills
+            : this.wave;
     const waveLabel =
       this.mode === 'meteor_shower'
         ? t('survived')
         : this.mode === 'king_of_the_hill'
           ? t('flagTimer')
-          : t('wave');
+          : this.mode === 'ffa'
+            ? t('ffaGoal')
+            : t('wave');
+
+    const buffs: ActiveBuff[] = [];
+    if (p && p.alive) {
+      if (p.boxingGlovesTimer > 0 && p.boxingGlovesTimer < 100) {
+        buffs.push({ icon: '🥊', secs: Math.ceil(p.boxingGlovesTimer), pct: (p.boxingGlovesTimer / 18) * 100, color: '#ff5b45' });
+      }
+      if (p.tripleBombTimer > 0) {
+        buffs.push({ icon: '💣×3', secs: Math.ceil(p.tripleBombTimer), pct: (p.tripleBombTimer / 18) * 100, color: '#fb923c' });
+      }
+      if (p.bombTypeTimer > 0) {
+        buffs.push({ icon: BOMB_SPECS[p.bombType].icon, secs: Math.ceil(p.bombTypeTimer), pct: (p.bombTypeTimer / 16) * 100, color: '#38bdf8' });
+      }
+      if (p.curseTimer !== null) {
+        buffs.push({ icon: '💀', secs: Math.ceil(p.curseTimer), pct: (p.curseTimer / 5) * 100, color: '#d946ef' });
+      }
+    }
+
+    const activeBoss = this.bots.find((b) => b.alive && b.isBoss);
+    const boss: BossHudInfo | null = activeBoss
+      ? {
+          name: activeBoss.displayName,
+          hpPct: Math.max(0, (activeBoss.hp / activeBoss.maxHp) * 100),
+          shieldPct: Math.max(0, (activeBoss.shield / activeBoss.maxShield) * 100),
+        }
+      : null;
 
     this.callbacks.onHudUpdate({
       score: this.score,
@@ -2415,6 +2733,8 @@ export class BombSquadEngine {
       bombIcon,
       bombInfo,
       cursedTimer: p?.curseTimer ?? null,
+      buffs,
+      boss,
     });
   }
 
