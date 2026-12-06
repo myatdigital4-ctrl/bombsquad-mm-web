@@ -806,7 +806,7 @@ mpJoinForm.addEventListener('submit', async (e) => {
 btnMpCopy.addEventListener('click', async () => {
   const code = mp.getRoomCode();
   if (!code) return;
-  const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+  const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
   try {
     await navigator.clipboard.writeText(inviteUrl);
     btnMpCopy.textContent = t('copied');
@@ -1154,9 +1154,9 @@ if (urlRoom && /^[A-Za-z0-9]{3,6}$/.test(urlRoom.trim())) {
   });
 }
 
-// Register Offline PWA Service Worker
+// Register Offline PWA Service Worker (relative path so /bombsquad/ subpath works!)
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+    void navigator.serviceWorker.register('./sw.js').catch(() => {});
   });
 }
