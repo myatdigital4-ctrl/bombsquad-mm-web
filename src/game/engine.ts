@@ -31,9 +31,12 @@ import {
   createKothFlag,
   createPowerupMesh,
   createSpawnerPortal,
+  createTeamFlagMesh,
+  disposeObject3D,
 } from './meshes';
 import { getScorchTexture } from './textures';
 import { t } from '../i18n/mm';
+import type { RemoteBombThrow, RemoteFighterState } from '../services/multiplayer';
 
 export interface ActiveBuff {
   icon: string;
@@ -75,16 +78,32 @@ export interface EngineCallbacks {
   onBanner: (title: string, sub?: string, durationMs?: number) => void;
   onPopup: (screenX: number, screenY: number, text: string, color?: string) => void;
   onKillFeed?: (text: string) => void;
+  onLocalStateTick?: (state: Omit<RemoteFighterState, 'peerId' | 'name' | 'charId'>) => void;
+  onLocalBombThrown?: (bomb: Omit<RemoteBombThrow, 'peerId'>) => void;
   onMatchEnd: (result: MatchResult) => void;
+}
+
+interface RemoteAvatar {
+  peerId: string;
+  charId: string;
+  name: string;
+  rig: FighterRig;
+  targetPos: THREE.Vector3;
+  pos: THREE.Vector3;
+  facing: number;
+  lastSeen: number;
 }
 
 interface FighterEntity {
   id: number;
   isPlayer: boolean;
+  isPlayer2?: boolean;
   isMenuDemo?: boolean;
   isFfaRival?: boolean;
+  isAllyBot?: boolean;
   isBoss?: boolean;
   displayName: string;
+  lastAttackerName: string;
   archetype?: BotArchetype;
   rig: FighterRig;
   pos: THREE.Vector3;
@@ -243,7 +262,14 @@ export class BombSquadEngine {
 
   // Entities
   private player: FighterEntity | null = null;
+  private player2: FighterEntity | null = null;
+  private local2P = false;
+  private playerLives = 3;
+  private playerRespawnTimer = 0;
+  private playerCharDef: CharacterDef = PLAYABLE_CHARACTERS[0];
   private bots: FighterEntity[] = [];
+  private remoteAvatars = new Map<string, RemoteAvatar>();
+  private netSyncAccum = 0;
   private bombs: BombEntity[] = [];
   private powerups: PowerupEntity[] = [];
   private spawners: SpawnerBeacon[] = [];
@@ -257,6 +283,15 @@ export class BombSquadEngine {
   private kothHoldRemaining = 30;
   private kothTickAccum = 0;
   private kothSpawnTimer = 1.2;
+
+  // CTF & Football state (capturetheflag.py & football.py)
+  private teamFlagMesh: THREE.Group | null = null;
+  private teamHomeBaseMesh: THREE.Group | null = null;
+  private teamFlagPos = new THREE.Vector3();
+  private teamFlagCarrier: FighterEntity | null = null;
+  private teamScore = 0;
+  private teamGoal = 3;
+  private teamSpawnTimer = 1.2;
 
   // Mode timers
   private powerupTimer = 3.5;
@@ -288,7 +323,6 @@ export class BombSquadEngine {
   private aimReticle: THREE.Mesh | null = null;
   private aimArcDots: THREE.Mesh[] = [];
   private grabHighlight: THREE.Mesh | null = null;
-  private lastKillerName = '';
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -391,7 +425,8 @@ export class BombSquadEngine {
     if (mapChoice !== 'auto') return mapChoice;
     if (mode === 'last_stand' || mode === 'meteor_shower') return 'rampage';
     if (mode === 'king_of_the_hill') return 'doom_shroom';
-    if (mode === 'ffa') return 'bridgit';
+    if (mode === 'ffa' || mode === 'ctf') return 'bridgit';
+    if (mode === 'football') return 'football_stadium';
     if (preset === 'rookie' || preset === 'uber') return 'courtyard';
     return 'doom_shroom';
   }
@@ -399,12 +434,12 @@ export class BombSquadEngine {
   private loadArena(arenaId: ArenaId): void {
     if (this.arenaGroup) {
       this.scene.remove(this.arenaGroup);
+      disposeObject3D(this.arenaGroup);
     }
     this.arenaDef = ARENAS[arenaId];
     this.arenaGroup = buildArenaGroup(arenaId);
     this.scene.add(this.arenaGroup);
 
-    // Apply sunlit maps.py atmosphere lighting!
     this.scene.background = new THREE.Color(this.arenaDef.fogColor);
     this.scene.fog = new THREE.FogExp2(this.arenaDef.fogColor, 0.0085);
     this.hemiLight.color.setHex(this.arenaDef.hemiSky);
@@ -415,31 +450,81 @@ export class BombSquadEngine {
   private clearEntities(): void {
     if (this.player) {
       this.scene.remove(this.player.rig.root);
+      disposeObject3D(this.player.rig.root);
       this.player = null;
     }
-    for (const b of this.bots) this.scene.remove(b.rig.root);
+    if (this.player2) {
+      this.scene.remove(this.player2.rig.root);
+      disposeObject3D(this.player2.rig.root);
+      this.player2 = null;
+    }
+    for (const r of this.remoteAvatars.values()) {
+      this.scene.remove(r.rig.root);
+      disposeObject3D(r.rig.root);
+    }
+    this.remoteAvatars.clear();
+    for (const b of this.bots) {
+      this.scene.remove(b.rig.root);
+      disposeObject3D(b.rig.root);
+    }
     for (const b of this.bombs) {
       this.scene.remove(b.mesh);
-      if (b.targetRing) this.scene.remove(b.targetRing);
+      disposeObject3D(b.mesh);
+      if (b.targetRing) {
+        this.scene.remove(b.targetRing);
+        (b.targetRing.material as THREE.Material).dispose();
+      }
     }
-    for (const p of this.powerups) this.scene.remove(p.mesh);
-    for (const sp of this.spawners) this.scene.remove(sp.mesh);
-    for (const pt of this.particles) this.scene.remove(pt.mesh);
+    for (const p of this.powerups) {
+      this.scene.remove(p.mesh);
+      disposeObject3D(p.mesh);
+    }
+    for (const sp of this.spawners) {
+      this.scene.remove(sp.mesh);
+      disposeObject3D(sp.mesh);
+    }
+    for (const pt of this.particles) {
+      this.scene.remove(pt.mesh);
+      (pt.mesh.material as THREE.Material).dispose();
+    }
     for (const bl of this.blastLights) this.scene.remove(bl.light);
-    for (const sw of this.shockwaves) this.scene.remove(sw.mesh);
-    for (const sc of this.scorches) this.scene.remove(sc.mesh);
+    for (const sw of this.shockwaves) {
+      this.scene.remove(sw.mesh);
+      (sw.mesh.material as THREE.Material).dispose();
+    }
+    for (const sc of this.scorches) {
+      this.scene.remove(sc.mesh);
+      (sc.mesh.material as THREE.Material).dispose();
+    }
     if (this.kothFlag) {
       this.scene.remove(this.kothFlag.group);
+      disposeObject3D(this.kothFlag.group);
       this.kothFlag = null;
     }
+    if (this.teamFlagMesh) {
+      this.scene.remove(this.teamFlagMesh);
+      disposeObject3D(this.teamFlagMesh);
+      this.teamFlagMesh = null;
+    }
+    if (this.teamHomeBaseMesh) {
+      this.scene.remove(this.teamHomeBaseMesh);
+      disposeObject3D(this.teamHomeBaseMesh);
+      this.teamHomeBaseMesh = null;
+    }
+    this.teamFlagCarrier = null;
     if (this.aimReticle) {
       this.scene.remove(this.aimReticle);
+      disposeObject3D(this.aimReticle);
       this.aimReticle = null;
     }
-    for (const d of this.aimArcDots) this.scene.remove(d);
+    for (const d of this.aimArcDots) {
+      this.scene.remove(d);
+      disposeObject3D(d);
+    }
     this.aimArcDots = [];
     if (this.grabHighlight) {
       this.scene.remove(this.grabHighlight);
+      disposeObject3D(this.grabHighlight);
       this.grabHighlight = null;
     }
     this.bots = [];
@@ -482,11 +567,16 @@ export class BombSquadEngine {
     preset: OnslaughtPreset,
     character: CharacterDef,
     mapChoice: MapChoice = 'auto',
+    local2P = false,
   ): void {
     sound.unlock();
     this.clearEntities();
     this.mode = mode;
     this.preset = preset;
+    this.local2P = local2P;
+    this.playerCharDef = character;
+    this.playerLives = mode === 'ffa' || mode === 'ctf' || mode === 'football' ? 3 : 1;
+    this.playerRespawnTimer = 0;
     this.inMenu = false;
     this.paused = false;
     this.matchEnded = false;
@@ -511,7 +601,11 @@ export class BombSquadEngine {
     const arenaId = this.resolveArena(mode, preset, mapChoice);
     this.loadArena(arenaId);
 
-    const spawnPos = arenaId === 'bridgit' ? new THREE.Vector3(-7.2, 1.2, 0) : new THREE.Vector3(0, 1.2, 2.2);
+    const spawnPos =
+      arenaId === 'bridgit' || mode === 'ctf' || mode === 'football'
+        ? new THREE.Vector3(-7.6, 1.2, 0)
+        : new THREE.Vector3(0, 1.2, 2.2);
+
     this.player = this.spawnFighter({
       isPlayer: true,
       displayName: character.nameMm,
@@ -520,9 +614,24 @@ export class BombSquadEngine {
       style: character.style,
       pos: spawnPos,
       hp: 150,
+      ringColor: 0x2ce4ff,
     });
 
-    // 3D Parabolic Aim Trajectory Beads + Fuse-Reactive Landing Reticle
+    if (local2P) {
+      const p2Char = PLAYABLE_CHARACTERS.find((c) => c.id !== character.id) ?? PLAYABLE_CHARACTERS[1];
+      this.player2 = this.spawnFighter({
+        isPlayer: true,
+        isPlayer2: true,
+        displayName: `P2 ${p2Char.nameMm}`,
+        color: p2Char.color,
+        highlight: p2Char.highlight,
+        style: p2Char.style,
+        pos: spawnPos.clone().add(new THREE.Vector3(1.8, 0, -1.5)),
+        hp: 150,
+        ringColor: 0xf472b6,
+      });
+    }
+
     this.aimReticle = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.78, 28),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
@@ -542,7 +651,6 @@ export class BombSquadEngine {
       this.aimArcDots.push(dot);
     }
 
-    // Golden Grab-Range Highlight Ring (shows grabbable bots / TNT / bombs!)
     this.grabHighlight = new THREE.Mesh(
       new THREE.RingGeometry(0.75, 0.98, 28),
       new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
@@ -553,9 +661,7 @@ export class BombSquadEngine {
 
     if (mode === 'onslaught') {
       this.powerupTimer = 3.2;
-      if (this.arenaDef.hasTnt && preset !== 'training') {
-        this.spawnTntCrate();
-      }
+      if (this.arenaDef.hasTnt && preset !== 'training') this.spawnTntCrate();
       this.startOnslaughtWave(1);
     } else if (mode === 'last_stand') {
       this.powerupTimer = 2.4;
@@ -595,9 +701,83 @@ export class BombSquadEngine {
       sound.playWaveHorn(false);
       const rivals: BotArchetypeId[] = ['BrawlerBot', 'BomberBot', 'TriggerBot', 'StickyBot', 'ChargerBot'];
       rivals.forEach((r) => this.queueBotWithPortal(r));
+    } else if (mode === 'ctf') {
+      this.powerupTimer = 4.0;
+      this.teamScore = 0;
+      this.teamGoal = 3;
+      this.teamSpawnTimer = 1.5;
+      this.teamHomeBaseMesh = createTeamFlagMesh(0x3b82f6);
+      this.teamHomeBaseMesh.position.set(-this.arenaDef.radiusX * 0.72, 0, 0);
+      this.scene.add(this.teamHomeBaseMesh);
+
+      this.teamFlagPos.set(this.arenaDef.radiusX * 0.72, 0, 0);
+      this.teamFlagMesh = createTeamFlagMesh(0xef4444);
+      this.teamFlagMesh.position.copy(this.teamFlagPos);
+      this.scene.add(this.teamFlagMesh);
+      this.callbacks.onBanner(t('ctfBanner'), t('ctfSub'), 2600);
+      sound.playWaveHorn(false);
+      this.queueBotWithPortal('BrawlerBot');
+      this.queueBotWithPortal('BomberBot');
+      this.queueBotWithPortal('ChargerBot');
+    } else if (mode === 'football') {
+      this.powerupTimer = 4.2;
+      this.teamScore = 0;
+      this.teamGoal = 21;
+      this.teamSpawnTimer = 1.5;
+      this.teamFlagPos.set(0, 0, 0);
+      this.teamFlagMesh = createTeamFlagMesh(0xfacc15);
+      this.teamFlagMesh.position.copy(this.teamFlagPos);
+      this.scene.add(this.teamFlagMesh);
+      this.callbacks.onBanner(t('footballBanner'), t('footballSub'), 2600);
+      sound.playWaveHorn(false);
+      this.queueBotWithPortal('BrawlerBot');
+      this.queueBotWithPortal('ChargerBot');
+      this.queueBotWithPortal('BomberBot');
     }
 
     this.emitHud();
+  }
+
+  public applyRemoteFighterState(state: RemoteFighterState): void {
+    if (this.inMenu) return;
+    let av = this.remoteAvatars.get(state.peerId);
+    if (!av) {
+      const ch = PLAYABLE_CHARACTERS.find((c) => c.id === state.charId) ?? PLAYABLE_CHARACTERS[0];
+      const rig = createFighterRig(ch.color, ch.highlight, ch.style, true, 0x38e58d);
+      rig.root.position.set(state.x, state.y, state.z);
+      this.scene.add(rig.root);
+      av = {
+        peerId: state.peerId,
+        charId: state.charId,
+        name: state.name,
+        rig,
+        targetPos: new THREE.Vector3(state.x, state.y, state.z),
+        pos: new THREE.Vector3(state.x, state.y, state.z),
+        facing: state.facing,
+        lastSeen: performance.now(),
+      };
+      this.remoteAvatars.set(state.peerId, av);
+    }
+    av.targetPos.set(state.x, state.y, state.z);
+    av.facing = state.facing;
+    av.rig.root.visible = state.alive;
+    av.lastSeen = performance.now();
+  }
+
+  public spawnRemoteBomb(b: RemoteBombThrow): void {
+    if (this.inMenu) return;
+    this.spawnBomb({
+      type: b.type,
+      owner: this.player,
+      pos: new THREE.Vector3(b.x, b.y, b.z),
+      vel: new THREE.Vector3(b.vx, b.vy, b.vz),
+    });
+    sound.playThrow();
+  }
+
+  public showRemoteEmote(name: string, emoji: string): void {
+    const target = this.player ? this.player.pos : new THREE.Vector3(0, 1.5, 0);
+    this.spawnPopupAt(target, `${name}: ${emoji}`, '#38e58d');
   }
 
   public returnToMenu(): void {
@@ -657,13 +837,18 @@ export class BombSquadEngine {
       sound.unlock();
 
       if (code === 'Space' || code === 'KeyJ' || code === 'KeyK') {
-        this.onBombPress();
+        this.onBombPressFor(this.player);
       } else if (code === 'KeyF' || code === 'KeyX' || code === 'KeyU') {
-        this.onPunchPress();
+        this.onPunchPressFor(this.player);
       } else if (code === 'KeyE' || code === 'KeyC' || code === 'KeyI') {
-        this.onJumpPress();
+        this.onJumpPressFor(this.player);
       } else if (code === 'KeyG' || code === 'KeyV' || code === 'KeyO') {
-        this.onGrabPress();
+        this.onGrabPressFor(this.player);
+      } else if (this.local2P && this.player2) {
+        if (code === 'Enter' || code === 'Numpad0') this.onBombPressFor(this.player2);
+        else if (code === 'Slash' || code === 'Period') this.onPunchPressFor(this.player2);
+        else if (code === 'Quote' || code === 'BracketRight') this.onJumpPressFor(this.player2);
+        else if (code === 'Semicolon' || code === 'Comma') this.onGrabPressFor(this.player2);
       }
     });
 
@@ -679,8 +864,10 @@ export class BombSquadEngine {
 
   private spawnFighter(opts: {
     isPlayer: boolean;
+    isPlayer2?: boolean;
     isMenuDemo?: boolean;
     isFfaRival?: boolean;
+    isAllyBot?: boolean;
     isBoss?: boolean;
     displayName?: string;
     color: number;
@@ -688,9 +875,10 @@ export class BombSquadEngine {
     style: CharacterDef['style'];
     pos: THREE.Vector3;
     hp: number;
+    ringColor?: number;
     archetype?: BotArchetype;
   }): FighterEntity {
-    const rig = createFighterRig(opts.color, opts.highlight, opts.style, opts.isPlayer);
+    const rig = createFighterRig(opts.color, opts.highlight, opts.style, opts.isPlayer, opts.ringColor ?? 0x2ce4ff);
     if (opts.isBoss) {
       rig.root.scale.setScalar(1.42);
       rig.bossCrown.visible = true;
@@ -702,10 +890,13 @@ export class BombSquadEngine {
     const entity: FighterEntity = {
       id: this.nextEntityId++,
       isPlayer: opts.isPlayer,
+      isPlayer2: opts.isPlayer2,
       isMenuDemo: opts.isMenuDemo,
       isFfaRival: opts.isFfaRival,
+      isAllyBot: opts.isAllyBot,
       isBoss: opts.isBoss,
       displayName: opts.displayName ?? arch?.nameMm ?? 'Fighter',
+      lastAttackerName: '',
       archetype: arch,
       rig,
       pos: opts.pos.clone(),
@@ -817,10 +1008,13 @@ export class BombSquadEngine {
     }
   }
 
-  // ===== PLAYER ACTIONS =====
+  // ===== PLAYER ACTIONS (P1 & Local P2) =====
 
   private onBombPress(): void {
-    const p = this.player;
+    this.onBombPressFor(this.player);
+  }
+
+  private onBombPressFor(p: FighterEntity | null): void {
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0) return;
     if (this.mode === 'meteor_shower') return;
 
@@ -830,7 +1024,7 @@ export class BombSquadEngine {
     }
     if (p.heldBomb) {
       this.throwHeldBomb(p);
-      this.bombPressed = false;
+      if (p === this.player) this.bombPressed = false;
       return;
     }
 
@@ -863,34 +1057,40 @@ export class BombSquadEngine {
     });
     bomb.heldBy = p;
     p.heldBomb = bomb;
-    this.bombPressed = true;
-    this.bombHoldStart = performance.now();
+    if (p === this.player) {
+      this.bombPressed = true;
+      this.bombHoldStart = performance.now();
+    }
   }
 
   private onBombRelease(): void {
     const p = this.player;
     if (!p || !this.bombPressed) return;
     this.bombPressed = false;
-    // Intentional hold-to-cook (>320ms) throws on release; quick tap keeps bomb ready for second tap!
     if (p.heldBomb && performance.now() - this.bombHoldStart > 320) {
       this.throwHeldBomb(p);
     }
   }
 
-  private throwHeldBomb(f: FighterEntity): void {
-    const bomb = f.heldBomb;
-    if (!bomb) return;
-    f.heldBomb = null;
-    bomb.heldBy = null;
-
-    // Gentle player aim-assist toward nearest enemy within a 34° forward cone
+  private computeThrowVector(f: FighterEntity): {
+    angle: number;
+    sx: number;
+    sy: number;
+    sz: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    lockedBot: FighterEntity | null;
+  } {
     let throwAngle = f.facingAngle;
-    let power = 9.2 + Math.hypot(f.vel.x, f.vel.z) * 0.75;
+    const moveBoost = Math.hypot(f.vel.x, f.vel.z);
+    let power = 9.2 + moveBoost * 0.75;
+    let lockedBot: FighterEntity | null = null;
+
     if (f.isPlayer) {
       const fx = Math.sin(f.facingAngle);
       const fz = Math.cos(f.facingAngle);
       let bestScore = Infinity;
-      let targetBot: FighterEntity | null = null;
       for (const b of this.bots) {
         if (!b.alive || b.carriedBy) continue;
         const dx = b.pos.x - f.pos.x;
@@ -900,29 +1100,62 @@ export class BombSquadEngine {
         const dot = (dx * fx + dz * fz) / dist;
         if (dot > 0.82 && dist < bestScore) {
           bestScore = dist;
-          targetBot = b;
+          lockedBot = b;
         }
       }
-      if (targetBot) {
-        const dx = targetBot.pos.x - f.pos.x;
-        const dz = targetBot.pos.z - f.pos.z;
+      if (lockedBot) {
+        const dx = lockedBot.pos.x - f.pos.x;
+        const dz = lockedBot.pos.z - f.pos.z;
         const dist = Math.hypot(dx, dz);
         throwAngle = Math.atan2(dx, dz);
-        f.facingAngle = throwAngle;
         power = Math.min(13.5, Math.max(6.2, dist * 1.42));
       }
     }
 
     const dirX = Math.sin(throwAngle);
     const dirZ = Math.cos(throwAngle);
+    return {
+      angle: throwAngle,
+      sx: f.pos.x + dirX * 0.72,
+      sy: f.pos.y + 1.4,
+      sz: f.pos.z + dirZ * 0.72,
+      vx: dirX * power + f.vel.x * 0.25,
+      vy: 5.8 + moveBoost * 0.2,
+      vz: dirZ * power + f.vel.z * 0.25,
+      lockedBot,
+    };
+  }
 
-    bomb.pos.set(f.pos.x + dirX * 0.72, f.pos.y + 1.4, f.pos.z + dirZ * 0.72);
-    bomb.vel.set(dirX * power + f.vel.x * 0.25, 5.8 + Math.hypot(f.vel.x, f.vel.z) * 0.2, dirZ * power + f.vel.z * 0.25);
+  private throwHeldBomb(f: FighterEntity): void {
+    const bomb = f.heldBomb;
+    if (!bomb) return;
+    f.heldBomb = null;
+    bomb.heldBy = null;
+
+    const tv = this.computeThrowVector(f);
+    f.facingAngle = tv.angle;
+    bomb.pos.set(tv.sx, tv.sy, tv.sz);
+    bomb.vel.set(tv.vx, tv.vy, tv.vz);
+
+    if (f === this.player) {
+      this.callbacks.onLocalBombThrown?.({
+        type: bomb.type,
+        x: tv.sx,
+        y: tv.sy,
+        z: tv.sz,
+        vx: tv.vx,
+        vy: tv.vy,
+        vz: tv.vz,
+      });
+    }
     if (!this.inMenu) sound.playThrow();
   }
 
   private onPunchPress(): void {
-    const p = this.player;
+    this.onPunchPressFor(this.player);
+  }
+
+  private onPunchPressFor(p: FighterEntity | null): void {
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0 || p.punchCooldown > 0) return;
     if (this.mode === 'meteor_shower') return;
     this.executePunch(p);
@@ -1029,7 +1262,10 @@ export class BombSquadEngine {
   }
 
   private onJumpPress(): void {
-    const p = this.player;
+    this.onJumpPressFor(this.player);
+  }
+
+  private onJumpPressFor(p: FighterEntity | null): void {
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0 || !p.onGround) return;
     p.vel.y = 10.4;
     p.onGround = false;
@@ -1037,7 +1273,10 @@ export class BombSquadEngine {
   }
 
   private onGrabPress(): void {
-    const p = this.player;
+    this.onGrabPressFor(this.player);
+  }
+
+  private onGrabPressFor(p: FighterEntity | null): void {
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0) return;
     if (this.mode === 'meteor_shower') return;
 
@@ -1174,6 +1413,7 @@ export class BombSquadEngine {
     const spec = BOMB_SPECS[bomb.type];
     const pos = bomb.pos.clone();
     this.scene.remove(bomb.mesh);
+    disposeObject3D(bomb.mesh);
 
     if (!this.inMenu) {
       if (bomb.type === 'tnt') {
@@ -1302,7 +1542,7 @@ export class BombSquadEngine {
   ): void {
     if (!f.alive) return;
     if (f.invincibleTimer > 0 && f.isPlayer) return;
-    if (attackerName) this.lastKillerName = attackerName;
+    if (attackerName) f.lastAttackerName = attackerName;
     if (f.isBoss) {
       impulse.multiplyScalar(0.55); // Bosses have weighty knockback resistance!
     }
@@ -1359,13 +1599,27 @@ export class BombSquadEngine {
       f.carriedBy = null;
     }
 
+    if (this.teamFlagCarrier === f) {
+      this.teamFlagCarrier = null;
+      this.teamFlagPos.copy(f.pos).setY(0);
+      if (this.teamFlagMesh) this.teamFlagMesh.position.copy(this.teamFlagPos);
+    }
+
     this.spawnCubeDebris(f.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xff5b45, 14);
     this.scene.remove(f.rig.root);
+    disposeObject3D(f.rig.root);
 
     if (this.inMenu) return;
 
     if (f.isPlayer) {
       sound.playExplosion('mine');
+      if (f.isPlayer2 && this.player && this.player.alive) return;
+      if (this.playerLives > 1 && (this.mode === 'ffa' || this.mode === 'ctf' || this.mode === 'football')) {
+        this.playerLives--;
+        this.playerRespawnTimer = 1.4;
+        this.callbacks.onBanner(`${t('respawnBanner')} (${this.playerLives} ❤️)`, undefined, 1300);
+        return;
+      }
       this.finishMatch(false);
     } else {
       const wasBoss = Boolean(f.isBoss);
@@ -1395,7 +1649,7 @@ export class BombSquadEngine {
       }
 
       if (this.mode === 'ffa') {
-        const killer = this.lastKillerName || this.player?.displayName || 'Player';
+        const killer = f.lastAttackerName || this.player?.displayName || 'Player';
         this.callbacks.onKillFeed?.(`${killer} 💥 ${f.displayName}`);
         if (this.kills >= this.ffaTargetKills) {
           this.score += 500;
@@ -1745,6 +1999,29 @@ export class BombSquadEngine {
         this.stepKingOfTheHill(dt);
       } else if (this.mode === 'ffa') {
         this.stepFfaBrawl(dt);
+      } else if (this.mode === 'ctf' || this.mode === 'football') {
+        this.stepTeamFlagMode(dt);
+      }
+
+      if (this.playerRespawnTimer > 0 && this.player && !this.player.alive) {
+        this.playerRespawnTimer -= dt;
+        if (this.playerRespawnTimer <= 0) {
+          const rPos =
+            this.arenaDef.shape === 'bridge' || this.mode === 'ctf' || this.mode === 'football'
+              ? new THREE.Vector3(-7.6, 1.4, 0)
+              : new THREE.Vector3(0, 1.4, 2.0);
+          this.player = this.spawnFighter({
+            isPlayer: true,
+            displayName: this.playerCharDef.nameMm,
+            color: this.playerCharDef.color,
+            highlight: this.playerCharDef.highlight,
+            style: this.playerCharDef.style,
+            pos: rPos,
+            hp: 150,
+            ringColor: 0x2ce4ff,
+          });
+          this.emitHud();
+        }
       }
 
       this.stepAmbientVfx(dt);
@@ -1775,14 +2052,19 @@ export class BombSquadEngine {
 
       if (sp.timer >= sp.duration) {
         this.scene.remove(sp.mesh);
+        disposeObject3D(sp.mesh);
         this.finalizePortalSpawn(sp);
         this.spawners.splice(i, 1);
       }
     }
 
     if (this.player && this.player.alive) {
-      this.stepPlayerInput(this.player, dt);
+      this.stepPlayerInput(this.player, dt, false);
       this.stepFighterPhysics(this.player, dt);
+    }
+    if (this.player2 && this.player2.alive) {
+      this.stepPlayerInput(this.player2, dt, true);
+      this.stepFighterPhysics(this.player2, dt);
     }
     for (const bot of this.bots) {
       if (!bot.alive) continue;
@@ -1790,6 +2072,38 @@ export class BombSquadEngine {
       this.stepFighterPhysics(bot, dt);
     }
     this.bots = this.bots.filter((b) => b.alive);
+
+    // Online Multiplayer interpolation & 20Hz local state broadcast
+    const nowMs = performance.now();
+    for (const [pid, av] of this.remoteAvatars) {
+      if (nowMs - av.lastSeen > 8000) {
+        this.scene.remove(av.rig.root);
+        disposeObject3D(av.rig.root);
+        this.remoteAvatars.delete(pid);
+        continue;
+      }
+      av.pos.lerp(av.targetPos, Math.min(1, dt * 14));
+      av.rig.root.position.copy(av.pos);
+      av.rig.root.rotation.y = av.facing;
+    }
+    if (this.callbacks.onLocalStateTick && this.player) {
+      this.netSyncAccum += dt;
+      if (this.netSyncAccum >= 0.05) {
+        this.netSyncAccum = 0;
+        this.callbacks.onLocalStateTick({
+          x: this.player.pos.x,
+          y: this.player.pos.y,
+          z: this.player.pos.z,
+          vx: this.player.vel.x,
+          vz: this.player.vel.z,
+          facing: this.player.facingAngle,
+          hp: this.player.hp,
+          alive: this.player.alive,
+          holding: Boolean(this.player.heldBomb || this.player.heldFighter),
+          punching: this.player.punchAnim > 0,
+        });
+      }
+    }
 
     this.stepBombs(dt);
     this.stepPowerups(dt);
@@ -1955,26 +2269,94 @@ export class BombSquadEngine {
     });
   }
 
-  private stepPlayerInput(p: FighterEntity, dt: number): void {
+  private stepTeamFlagMode(dt: number): void {
+    if (!this.teamFlagMesh) return;
+    const cloth = this.teamFlagMesh.getObjectByName('cloth');
+    if (cloth) cloth.rotation.y = Math.sin(this.matchElapsed * 5.4) * 0.25;
+
+    this.teamSpawnTimer -= dt;
+    if (this.teamSpawnTimer <= 0 && this.bots.length + this.spawners.length < 4) {
+      const pool: BotArchetypeId[] = ['BrawlerBot', 'BomberBot', 'ChargerBot', 'TriggerBot', 'StickyBot'];
+      this.queueBotWithPortal(pool[Math.floor(Math.random() * pool.length)]);
+      this.teamSpawnTimer = 3.6;
+    }
+
+    const activePlayers = [this.player, this.player2].filter((p): p is FighterEntity => Boolean(p && p.alive));
+
+    if (!this.teamFlagCarrier) {
+      for (const p of activePlayers) {
+        if (Math.hypot(p.pos.x - this.teamFlagPos.x, p.pos.z - this.teamFlagPos.z) < 1.35) {
+          this.teamFlagCarrier = p;
+          sound.playPowerup('normal');
+          this.spawnPopupAt(p.pos, this.mode === 'ctf' ? t('ctfPicked') : t('footballPicked'), '#facc15');
+          break;
+        }
+      }
+    } else if (this.teamFlagCarrier.alive) {
+      this.teamFlagPos.set(
+        this.teamFlagCarrier.pos.x,
+        this.teamFlagCarrier.pos.y + 1.65,
+        this.teamFlagCarrier.pos.z,
+      );
+      this.teamFlagMesh.position.copy(this.teamFlagPos);
+
+      const scoredCtf =
+        this.mode === 'ctf' && this.teamFlagCarrier.pos.x < -this.arenaDef.radiusX * 0.56;
+      const scoredFootball =
+        this.mode === 'football' && this.teamFlagCarrier.pos.x > this.arenaDef.radiusX * 0.72;
+
+      if (scoredCtf || scoredFootball) {
+        const pts = this.mode === 'football' ? 7 : 1;
+        this.teamScore += pts;
+        this.score += this.mode === 'football' ? 350 : 400;
+        sound.playWaveHorn(true);
+        this.slowMoKillTimer = 0.4;
+        this.callbacks.onBanner(
+          this.mode === 'football' ? t('touchdownBanner') : t('ctfScoreBanner'),
+          `${this.teamScore} / ${this.teamGoal}`,
+          2000,
+        );
+        this.teamFlagCarrier = null;
+        this.teamFlagPos.set(this.mode === 'ctf' ? this.arenaDef.radiusX * 0.72 : 0, 0, 0);
+        this.teamFlagMesh.position.copy(this.teamFlagPos);
+        this.emitHud();
+
+        if (this.teamScore >= this.teamGoal) {
+          this.score += 600;
+          this.finishMatch(true);
+        }
+      }
+    }
+  }
+
+  private stepPlayerInput(p: FighterEntity, dt: number, isP2: boolean): void {
     if (p.stunTimer > 0 || p.freezeTimer > 0) return;
 
-    let mx = this.joyX;
-    let mz = this.joyZ;
+    let mx = isP2 ? 0 : this.joyX;
+    let mz = isP2 ? 0 : this.joyZ;
 
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mz -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mz += 1;
+    if (isP2) {
+      if (this.keys.has('ArrowLeft')) mx -= 1;
+      if (this.keys.has('ArrowRight')) mx += 1;
+      if (this.keys.has('ArrowUp')) mz -= 1;
+      if (this.keys.has('ArrowDown')) mz += 1;
+    } else {
+      if (this.keys.has('KeyA') || (!this.local2P && this.keys.has('ArrowLeft'))) mx -= 1;
+      if (this.keys.has('KeyD') || (!this.local2P && this.keys.has('ArrowRight'))) mx += 1;
+      if (this.keys.has('KeyW') || (!this.local2P && this.keys.has('ArrowUp'))) mz -= 1;
+      if (this.keys.has('KeyS') || (!this.local2P && this.keys.has('ArrowDown'))) mz += 1;
+    }
 
     const len = Math.hypot(mx, mz);
-    const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
+    const sprinting = isP2
+      ? this.keys.has('ShiftRight')
+      : this.keys.has('ShiftLeft') || (!this.local2P && this.keys.has('ShiftRight')) || this.touchSprint;
     const baseSpeed = p.heldFighter ? 5.0 : sprinting ? 8.2 : 6.0;
     const isIce = Boolean(this.arenaDef.slippery);
 
     if (len > 0.08) {
       const nx = mx / Math.max(1, len);
       const nz = mz / Math.max(1, len);
-      // Real Lake Frigid slippery ice physics (maps.py) vs crisp normal traction!
       const accel = p.onGround ? (isIce ? 5.2 : 32) : 19;
       p.vel.x += (nx * baseSpeed - p.vel.x) * Math.min(1, accel * dt);
       p.vel.z += (nz * baseSpeed - p.vel.z) * Math.min(1, accel * dt);
@@ -1985,35 +2367,28 @@ export class BombSquadEngine {
       p.vel.z *= drag;
     }
 
-    // 3D Parabolic Aim Trajectory Arc + Fuse-Reactive Landing Reticle!
+    if (isP2) return;
+
+    // 3D Parabolic Aim Trajectory Arc synced 100% with computeThrowVector()!
     if (this.aimReticle) {
       if (p.heldBomb && !p.heldBomb.exploded) {
-        const dirX = Math.sin(p.facingAngle);
-        const dirZ = Math.cos(p.facingAngle);
-        const moveBoost = Math.hypot(p.vel.x, p.vel.z);
-        const power = 9.2 + moveBoost * 0.75;
-        const vx = dirX * power + p.vel.x * 0.25;
-        const vy = 5.8 + moveBoost * 0.2;
-        const vz = dirZ * power + p.vel.z * 0.25;
-        const sx = p.pos.x + dirX * 0.72;
-        const sy = p.pos.y + 1.4;
-        const sz = p.pos.z + dirZ * 0.72;
-
-        // Solve sy + vy*t - 0.5*G*t^2 = 0 for exact flight time
-        const disc = vy * vy + 2 * GRAVITY * sy;
-        const tLand = (vy + Math.sqrt(Math.max(0, disc))) / GRAVITY;
+        const tv = this.computeThrowVector(p);
+        const disc = tv.vy * tv.vy + 2 * GRAVITY * tv.sy;
+        const tLand = (tv.vy + Math.sqrt(Math.max(0, disc))) / GRAVITY;
 
         const fuse = p.heldBomb.fuseLeft ?? 3.0;
-        const arcColor = fuse < 0.85 ? 0xff3b30 : fuse < 1.5 ? 0xfacc15 : 0x38bdf8;
+        const arcColor = fuse < 0.85 ? 0xff3b30 : tv.lockedBot ? 0x38e58d : fuse < 1.5 ? 0xfacc15 : 0x38bdf8;
         (this.aimReticle.material as THREE.MeshBasicMaterial).color.setHex(arcColor);
-        this.aimReticle.position.set(sx + vx * tLand, 0.05, sz + vz * tLand);
+        const landX = tv.lockedBot ? tv.lockedBot.pos.x : tv.sx + tv.vx * tLand;
+        const landZ = tv.lockedBot ? tv.lockedBot.pos.z : tv.sz + tv.vz * tLand;
+        this.aimReticle.position.set(landX, 0.05, landZ);
         this.aimReticle.scale.setScalar(fuse < 0.85 ? 1.1 + Math.sin(performance.now() * 0.03) * 0.2 : 1.0);
         this.aimReticle.visible = true;
 
         this.aimArcDots.forEach((dot, idx) => {
           const frac = (idx + 1) / (this.aimArcDots.length + 1);
           const tt = tLand * frac;
-          dot.position.set(sx + vx * tt, Math.max(0.15, sy + vy * tt - 0.5 * GRAVITY * tt * tt), sz + vz * tt);
+          dot.position.set(tv.sx + tv.vx * tt, Math.max(0.15, tv.sy + tv.vy * tt - 0.5 * GRAVITY * tt * tt), tv.sz + tv.vz * tt);
           (dot.material as THREE.MeshBasicMaterial).color.setHex(arcColor);
           dot.visible = true;
         });
@@ -2082,10 +2457,21 @@ export class BombSquadEngine {
     }
     if (!targetPos) return;
 
-    const toTarget = targetPos.clone().sub(bot.pos);
+    // Bridgit smart bridge-funnel waypoint
+    let navTarget = targetPos;
+    if (
+      this.arenaDef.shape === 'bridge' &&
+      Math.sign(bot.pos.x) !== Math.sign(targetPos.x) &&
+      Math.abs(bot.pos.x) > 3.5 &&
+      Math.abs(bot.pos.z) > 1.7
+    ) {
+      navTarget = new THREE.Vector3(0, 0, 0);
+    }
+
+    const toTarget = navTarget.clone().sub(bot.pos);
     toTarget.y = 0;
-    const dist = toTarget.length();
-    const dir = dist > 0.01 ? toTarget.normalize() : new THREE.Vector3(0, 0, 1);
+    const dist = targetPos.clone().sub(bot.pos).setY(0).length();
+    const dir = toTarget.length() > 0.01 ? toTarget.normalize() : new THREE.Vector3(0, 0, 1);
 
     const edgeFactor = this.arenaEdgeRatio(bot.pos.x, bot.pos.z);
     const moveDir = dir.clone();
@@ -2560,6 +2946,7 @@ export class BombSquadEngine {
       p.age += dt;
       if (p.age >= p.maxAge) {
         this.scene.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -2591,6 +2978,7 @@ export class BombSquadEngine {
       sw.age += dt;
       if (sw.age >= sw.maxAge) {
         this.scene.remove(sw.mesh);
+        (sw.mesh.material as THREE.Material).dispose();
         this.shockwaves.splice(i, 1);
         continue;
       }
@@ -2604,6 +2992,7 @@ export class BombSquadEngine {
       sc.age += dt;
       if (sc.age >= sc.maxAge) {
         this.scene.remove(sc.mesh);
+        (sc.mesh.material as THREE.Material).dispose();
         this.scorches.splice(i, 1);
         continue;
       }
@@ -2615,8 +3004,14 @@ export class BombSquadEngine {
   }
 
   private updateCamera(dt: number): void {
-    const targetX = this.player ? this.player.pos.x * 0.34 : 0;
-    const targetZ = this.player ? this.player.pos.z * 0.28 : 0;
+    let focusX = this.player ? this.player.pos.x : 0;
+    let focusZ = this.player ? this.player.pos.z : 0;
+    if (this.player2 && this.player2.alive && this.player && this.player.alive) {
+      focusX = (this.player.pos.x + this.player2.pos.x) * 0.5;
+      focusZ = (this.player.pos.z + this.player2.pos.z) * 0.5;
+    }
+    const targetX = focusX * 0.34;
+    const targetZ = focusZ * 0.28;
 
     let shakeX = 0;
     let shakeY = 0;
@@ -2689,7 +3084,9 @@ export class BombSquadEngine {
           ? this.kothHoldRemaining
           : this.mode === 'ffa'
             ? this.kills
-            : this.wave;
+            : this.mode === 'ctf' || this.mode === 'football'
+              ? this.teamScore
+              : this.wave;
     const waveLabel =
       this.mode === 'meteor_shower'
         ? t('survived')
@@ -2697,7 +3094,11 @@ export class BombSquadEngine {
           ? t('flagTimer')
           : this.mode === 'ffa'
             ? t('ffaGoal')
-            : t('wave');
+            : this.mode === 'ctf'
+              ? t('ctfGoal')
+              : this.mode === 'football'
+                ? t('footballGoal')
+                : t('wave');
 
     const buffs: ActiveBuff[] = [];
     if (p && p.alive) {

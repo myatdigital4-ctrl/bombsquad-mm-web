@@ -12,6 +12,7 @@ import {
   getCharacterFaceTexture,
   getCourtyardTexture,
   getDoomShroomTexture,
+  getFootballStadiumTexture,
   getLakeFrigidTexture,
   getMeadowGrassTexture,
   getPowerupBoxTexture,
@@ -72,11 +73,31 @@ function toonMat(color: number, roughness = 0.48, emissive = 0x000000, emissiveI
   });
 }
 
+const sharedGeoSet = new Set<THREE.BufferGeometry>(Object.values(sharedGeo));
+
+/** Safely disposes non-shared geometries & materials to prevent WebGL GPU memory leaks */
+export function disposeObject3D(obj: THREE.Object3D): void {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      if (child.geometry && !sharedGeoSet.has(child.geometry)) {
+        child.geometry.dispose();
+      }
+      const mats = Array.isArray(child.material) ? child.material : [child.material];
+      for (const m of mats) {
+        if (m && m !== outlineMat) {
+          m.dispose();
+        }
+      }
+    }
+  });
+}
+
 export function createFighterRig(
   color: number,
   highlight: number,
   style: CharacterDef['style'],
   isPlayer = false,
+  ringColor = 0x2ce4ff,
 ): FighterRig {
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -85,11 +106,13 @@ export function createFighterRig(
   const skinHex =
     style === 'bear'
       ? '#8b5a2b'
-      : style === 'frosty'
+      : style === 'frosty' || style === 'bones'
         ? '#f8fafc'
-        : style === 'ninja'
-          ? '#1e293b'
-          : '#fbd3b0';
+        : style === 'cyborg'
+          ? '#64748b'
+          : style === 'ninja'
+            ? '#1e293b'
+            : '#fbd3b0';
 
   const mainMat = toonMat(color, 0.42);
   const hiMat = toonMat(highlight, 0.36);
@@ -235,6 +258,60 @@ export function createFighterRig(
     top.scale.set(0.28, 0.34, 0.28);
     top.position.y = 1.86;
     body.add(top);
+  } else if (style === 'cyborg') {
+    // B-9000 antenna + glowing core chest plate
+    const ant = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x94a3b8, 0.3)), 1.15);
+    ant.scale.set(0.04, 0.35, 0.04);
+    ant.position.set(0, 1.82, 0);
+    body.add(ant);
+    const tip = new THREE.Mesh(sharedGeo.sphere, toonMat(0x22d3ee, 0.1, 0x22d3ee, 1.5));
+    tip.scale.setScalar(0.09);
+    tip.position.set(0, 2.02, 0);
+    body.add(tip);
+  } else if (style === 'wizard') {
+    // Grumbledorf pointy blue wizard hat with golden brim
+    const brim = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x312e81, 0.45)), 1.07);
+    brim.scale.set(0.54, 0.06, 0.54);
+    brim.position.y = 1.66;
+    body.add(brim);
+    const cone = addOutline(new THREE.Mesh(sharedGeo.cone, toonMat(0x4338ca, 0.45)), 1.06);
+    cone.scale.set(0.36, 0.68, 0.36);
+    cone.position.set(0, 2.0, -0.04);
+    cone.rotation.x = -0.18;
+    body.add(cone);
+  } else if (style === 'santa') {
+    // Classic red Santa hat + fluffy white trim & pom-pom
+    const trim = addOutline(new THREE.Mesh(sharedGeo.torus, toonMat(0xffffff, 0.5)), 1.08);
+    trim.rotation.x = Math.PI / 2;
+    trim.scale.set(0.36, 0.36, 0.42);
+    trim.position.y = 1.64;
+    body.add(trim);
+    const cap = addOutline(new THREE.Mesh(sharedGeo.cone, toonMat(0xdc2626, 0.45)), 1.06);
+    cap.scale.set(0.35, 0.56, 0.35);
+    cap.position.set(0, 1.92, -0.05);
+    cap.rotation.x = -0.25;
+    body.add(cap);
+    const pom = addOutline(new THREE.Mesh(sharedGeo.sphere, toonMat(0xffffff, 0.5)), 1.1);
+    pom.scale.setScalar(0.12);
+    pom.position.set(0, 2.18, -0.18);
+    body.add(pom);
+  } else if (style === 'pixie') {
+    // Glowing translucent fairy wings on back!
+    const wingMat = new THREE.MeshStandardMaterial({
+      color: 0x67e8f9,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.7,
+      transparent: true,
+      opacity: 0.72,
+    });
+    for (const sx of [-1, 1]) {
+      const wing = new THREE.Mesh(sharedGeo.sphere, wingMat);
+      wing.scale.set(0.45, 0.22, 0.06);
+      wing.position.set(sx * 0.45, 0.96, -0.34);
+      wing.rotation.z = sx * 0.35;
+      wing.rotation.y = -sx * 0.35;
+      body.add(wing);
+    }
   }
 
   // Articulated Arms (pivoting at shoulder!)
@@ -287,11 +364,11 @@ export function createFighterRig(
   const leftLeg = makeLeg(-1);
   const rightLeg = makeLeg(1);
 
-  // Glowing cyan Player Ring on ground (matching preview!)
+  // Glowing Player Ring on ground (Cyan P1 / Magenta P2 / Emerald Online Ally!)
   if (isPlayer) {
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.62, 0.84, 32),
-      new THREE.MeshBasicMaterial({ color: 0x2ce4ff, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
     );
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.04;
@@ -608,6 +685,36 @@ export function createKothFlag(): {
   group.add(zoneRing);
 
   return { group, cloth, zoneRing };
+}
+
+/** Portable Team Flag / Football Flag (capturetheflag.py & football.py) */
+export function createTeamFlagMesh(colorHex: number): THREE.Group {
+  const g = new THREE.Group();
+  const pole = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0xf1f5f9, 0.3)), 1.15);
+  pole.scale.set(0.055, 2.0, 0.055);
+  pole.position.y = 1.0;
+  g.add(pole);
+
+  const cloth = addOutline(
+    new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.62, 0.06),
+      toonMat(colorHex, 0.4, colorHex, 0.35),
+    ),
+    1.07,
+  );
+  cloth.position.set(0.48, 1.65, 0);
+  cloth.name = 'cloth';
+  g.add(cloth);
+
+  const baseRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.6, 0.85, 24),
+    new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.72, side: THREE.DoubleSide }),
+  );
+  baseRing.rotation.x = -Math.PI / 2;
+  baseRing.position.y = 0.04;
+  g.add(baseRing);
+
+  return g;
 }
 
 /** Stylized lush toon tree for arena background scenery */
@@ -942,6 +1049,44 @@ export function buildArenaGroup(arenaId: ArenaId): THREE.Group {
       const pine = createSnowPine(s);
       pine.position.set(px, py, pz);
       group.add(pine);
+    }
+  } else if (arenaId === 'football_stadium') {
+    // Football Stadium (maps.py): Sunlit green striped pitch + bleachers + golden goalposts!
+    const pitch = new THREE.Mesh(
+      new THREE.BoxGeometry(def.radiusX * 2, 1.3, def.radiusZ * 2),
+      new THREE.MeshStandardMaterial({ map: getFootballStadiumTexture(), roughness: 0.72 }),
+    );
+    pitch.position.y = -0.65;
+    pitch.receiveShadow = true;
+    group.add(pitch);
+
+    // Concrete stadium walls & terraced bleachers on North side
+    const wallMat = toonMat(0x475569, 0.8);
+    const northBleacher = addOutline(new THREE.Mesh(new THREE.BoxGeometry(def.radiusX * 2 + 1.2, 2.4, 2.2), wallMat), 1.015);
+    northBleacher.position.set(0, 1.1, -def.radiusZ - 1.1);
+    group.add(northBleacher);
+
+    // Golden Football Goalposts at both end zones!
+    const goalMat = toonMat(0xfacc15, 0.25);
+    for (const side of [-1, 1]) {
+      const gx = side * (def.radiusX - 0.35);
+      const stem = addOutline(new THREE.Mesh(sharedGeo.cyl, goalMat), 1.12);
+      stem.scale.set(0.1, 1.4, 0.1);
+      stem.position.set(gx, 0.7, 0);
+      group.add(stem);
+
+      const crossbar = addOutline(new THREE.Mesh(sharedGeo.cyl, goalMat), 1.12);
+      crossbar.rotation.x = Math.PI / 2;
+      crossbar.scale.set(0.08, 2.8, 0.08);
+      crossbar.position.set(gx, 1.4, 0);
+      group.add(crossbar);
+
+      for (const gz of [-1.4, 1.4]) {
+        const up = addOutline(new THREE.Mesh(sharedGeo.cyl, goalMat), 1.12);
+        up.scale.set(0.08, 2.2, 0.08);
+        up.position.set(gx, 2.5, gz);
+        group.add(up);
+      }
     }
   }
 

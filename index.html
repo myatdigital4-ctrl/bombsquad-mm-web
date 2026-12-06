@@ -14,6 +14,7 @@
     <meta name="theme-color" content="#120d26" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -62,30 +63,39 @@
           </div>
         </div>
 
-        <div class="top-actions">
-          <button type="button" id="btn-lang" class="icon-btn menu-only-btn" title="Language">
+        <div class="top-actions" id="top-actions">
+          <div id="tickets-badge" class="tickets-badge menu-only-btn" title="Tickets">
+            🎟️ <strong id="tickets-count">150</strong>
+          </div>
+          <button type="button" id="btn-mp" class="pill-btn mp-pill menu-only-btn" title="Online Room">
+            🌐 <span id="mp-btn-label" data-i18n="onlineRoom">အွန်လိုင်း</span>
+          </button>
+          <button type="button" id="btn-lang" class="icon-btn menu-only-btn secondary-action" title="Language">
             မြန်မာ
           </button>
-          <button type="button" id="btn-quality" class="icon-btn menu-only-btn" title="Graphics Quality">
+          <button type="button" id="btn-quality" class="icon-btn menu-only-btn secondary-action" title="Graphics Quality">
             HD
           </button>
-          <button type="button" id="btn-music" class="icon-btn" aria-label="Music toggle" title="တေးဂီတ">
+          <button type="button" id="btn-music" class="icon-btn secondary-action" aria-label="Music toggle" title="တေးဂီတ">
             🎵
           </button>
-          <button type="button" id="btn-sound" class="icon-btn" aria-label="Sound toggle" title="အသံ">
+          <button type="button" id="btn-sound" class="icon-btn secondary-action" aria-label="Sound toggle" title="အသံ">
             🔊
           </button>
-          <button type="button" id="btn-fullscreen" class="icon-btn" aria-label="Fullscreen" title="မျက်နှာပြင်အပြည့်">
+          <button type="button" id="btn-fullscreen" class="icon-btn secondary-action" aria-label="Fullscreen" title="မျက်နှာပြင်အပြည့်">
             ⛶
           </button>
-          <button type="button" id="btn-leaderboard" class="pill-btn menu-only-btn">
+          <button type="button" id="btn-leaderboard" class="pill-btn menu-only-btn secondary-action">
             🏆 <span data-i18n="leaderboard">အဆင့်ဇယား</span>
           </button>
-          <button type="button" id="btn-help" class="icon-btn menu-only-btn" aria-label="Controls" title="ကစားနည်း">
+          <button type="button" id="btn-help" class="icon-btn menu-only-btn secondary-action" aria-label="Controls" title="ကစားနည်း">
             ❓
           </button>
           <button type="button" id="btn-auth" class="pill-btn primary-pill menu-only-btn">
             👤 <span id="auth-btn-label" data-i18n="signIn">ဝင်ရောက်ရန်</span>
+          </button>
+          <button type="button" id="btn-mobile-settings" class="icon-btn mobile-only-btn" aria-label="Settings" title="Settings">
+            ⚙️
           </button>
           <button type="button" id="btn-pause" class="icon-btn hidden" aria-label="Pause" title="ခဏရပ်">
             ⏸
@@ -116,11 +126,19 @@
       <!-- FFA Kill Feed -->
       <div id="kill-feed" class="kill-feed" aria-hidden="true"></div>
 
+      <!-- Online Multiplayer Quick Emote Bar -->
+      <div id="emote-bar" class="emote-bar hidden" aria-label="Quick Emotes">
+        <button type="button" class="emote-btn" data-emote="😂">😂</button>
+        <button type="button" class="emote-btn" data-emote="🔥">🔥</button>
+        <button type="button" class="emote-btn" data-emote="💣">💣</button>
+        <button type="button" class="emote-btn" data-emote="GG!">GG!</button>
+      </div>
+
       <!-- Main Menu Overlay (Lobby over live rotating 3D arena) -->
       <main id="menu-overlay" class="menu-overlay">
         <section class="menu-card">
           <div class="menu-hero">
-            <span class="version-chip">BombSquad 1.8.11 • v3 Sunlit 3D • Myat Digital</span>
+            <span class="version-chip">BombSquad 1.8.11 • v4 Online + 6 Arenas • Myat Digital</span>
             <h1 class="hero-title" data-i18n="heroTitle">ဗုံးပစ်တိုက်ပွဲ 3D</h1>
           </div>
 
@@ -157,11 +175,25 @@
                     <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်း ၃၀ စက္ကန့်</small>
                   </div>
                 </button>
-                <button type="button" class="mode-card span-2" data-mode="ffa">
+                <button type="button" class="mode-card" data-mode="ffa">
                   <span class="mode-emoji">⚔️</span>
                   <div>
                     <strong data-i18n="modeFfa">လွတ်လပ်တိုက်ပွဲ (FFA Brawl)</strong>
                     <small data-i18n="modeFfaDesc">Bridgit • 10 KO အရင်ပြည့်သူ အနိုင်!</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card" data-mode="ctf">
+                  <span class="mode-emoji">🏁</span>
+                  <div>
+                    <strong data-i18n="modeCtf">အလံလုစစ်ပွဲ (Capture the Flag)</strong>
+                    <small data-i18n="modeCtfDesc">Bridgit • ရန်သူ့အလံ ၃ ကြိမ် ယူပြန်ပါ!</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card span-2" data-mode="football">
+                  <span class="mode-emoji">🏈</span>
+                  <div>
+                    <strong data-i18n="modeFootball">ဘောလုံးစစ်ပွဲ (Football)</strong>
+                    <small data-i18n="modeFootballDesc">Football Stadium • 21 မှတ် Touchdown!</small>
                   </div>
                 </button>
               </div>
@@ -188,6 +220,7 @@
                   <button type="button" class="preset-pill" data-map="rampage">🌋 Rampage</button>
                   <button type="button" class="preset-pill" data-map="bridgit">🌉 Bridgit</button>
                   <button type="button" class="preset-pill" data-map="lake_frigid">❄️ Lake Frigid</button>
+                  <button type="button" class="preset-pill" data-map="football_stadium">🏟️ Stadium</button>
                 </div>
               </div>
             </div>
@@ -203,9 +236,14 @@
           </div>
 
           <div class="menu-footer">
-            <button type="button" id="btn-play" class="play-btn">
-              ▶ <span data-i18n="playNow">အခုပဲ စတင်ကစားမယ်</span>
-            </button>
+            <div class="play-cluster">
+              <button type="button" id="btn-play" class="play-btn">
+                ▶ <span data-i18n="playNow">အခုပဲ စတင်ကစားမယ်</span>
+              </button>
+              <button type="button" id="btn-local-2p" class="pill-btn toggle-2p-btn" title="Local 2-Player Split Keyboard">
+                <span data-i18n="local2P">👥 2P ကီးဘုတ်</span>
+              </button>
+            </div>
             <div class="quick-controls-bar">
               <span><kbd>WASD</kbd> <em data-i18n="ctrlMove">ရွေ့</em></span>
               <span><kbd>Shift</kbd> <em data-i18n="ctrlRun">ပြေး</em></span>
@@ -312,6 +350,8 @@
         <button type="button" class="lb-tab" data-lb-mode="meteor_shower" data-i18n="modeMeteorShort">ကြယ်မိုးဗုံး</button>
         <button type="button" class="lb-tab" data-lb-mode="king_of_the_hill" data-i18n="modeKothShort">တောင်ကုန်း</button>
         <button type="button" class="lb-tab" data-lb-mode="ffa" data-i18n="modeFfaShort">FFA</button>
+        <button type="button" class="lb-tab" data-lb-mode="ctf" data-i18n="modeCtfShort">CTF</button>
+        <button type="button" class="lb-tab" data-lb-mode="football" data-i18n="modeFootballShort">Football</button>
       </div>
       <div id="leaderboard-list" class="lb-list">
         <p class="lb-empty" data-i18n="loading">ခဏစောင့်ပါ...</p>
@@ -387,10 +427,57 @@
         </div>
       </div>
       <p id="result-sync-status" class="sync-status"></p>
-      <div class="dialog-actions">
+      <div class="dialog-actions result-actions">
         <button type="button" id="btn-play-again" class="primary-btn" autofocus data-i18n="playAgain">ထပ်ကစားမည်</button>
         <button type="button" id="btn-result-lb" class="secondary-btn" data-i18n="leaderboard">အဆင့်ဇယား</button>
         <button type="button" id="btn-result-menu" class="secondary-btn" data-i18n="backToMenu">မီနူး</button>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Online Multiplayer Room (Supabase Realtime) -->
+    <dialog id="mp-dialog" class="game-dialog" closedby="any" aria-labelledby="mp-dialog-title">
+      <div class="dialog-header">
+        <h1 id="mp-dialog-title" data-i18n="mpTitle">🌐 အွန်လိုင်းအခန်း (Online Room)</h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+      <p class="mp-desc" data-i18n="mpDesc">သူငယ်ချင်းတွေနဲ့ တူတူကစားဖို့ အခန်းဖွင့်ပါ သို့မဟုတ် အခန်းကုဒ်ထည့်ဝင်ပါ။</p>
+
+      <div id="mp-disconnected-view" class="dialog-stack">
+        <button type="button" id="btn-mp-create" class="primary-btn full-width" data-i18n="createRoom">
+          ✨ အခန်းအသစ်ဖွင့်မည်
+        </button>
+        <form id="mp-join-form" class="mp-join-row">
+          <input
+            type="text"
+            id="mp-code-input"
+            maxlength="6"
+            placeholder="A7K2"
+            autocomplete="off"
+            required
+          />
+          <button type="submit" class="secondary-btn" data-i18n="joinRoom">ဝင်မည်</button>
+        </form>
+      </div>
+
+      <div id="mp-connected-view" class="dialog-stack hidden">
+        <div class="mp-code-banner">
+          <strong id="mp-room-code-display">----</strong>
+          <button type="button" id="btn-mp-copy" class="secondary-btn" data-i18n="copyInvite">🔗 လင့်ခ်ကူးမည်</button>
+        </div>
+        <div class="mp-peers-box">
+          <span class="mp-peers-title" data-i18n="connectedPeers">ချိတ်ဆက်ထားသူများ</span>
+          <div id="mp-peers-list" class="mp-peers-list"></div>
+        </div>
+        <p id="mp-status-msg" class="form-msg" role="status" aria-live="polite"></p>
+        <button type="button" id="btn-mp-start" class="primary-btn full-width" data-i18n="startOnlineMatch">
+          ▶ အွန်လိုင်းပွဲ စမည်
+        </button>
+        <p id="mp-waiting-host" class="form-msg hidden" data-i18n="waitingHost">⏳ Host က ပွဲစတင်မည်ကို စောင့်နေသည်...</p>
+        <button type="button" id="btn-mp-leave" class="danger-btn full-width" data-i18n="leaveRoom">
+          အခန်းထွက်မည်
+        </button>
       </div>
     </dialog>
 

@@ -258,6 +258,38 @@ export function getCharacterFaceTexture(style: CharacterDef['style'], skinHex: s
     ctx.beginPath();
     ctx.roundRect(52, 90, 152, 54, 22);
     ctx.fill();
+  } else if (style === 'cyborg') {
+    // Glowing cyan visor for B-9000!
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(44, 88, 168, 56, 16);
+    ctx.fill();
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(62, 108, 132, 18);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(88, 166, 80, 10);
+    return finalize(key, c);
+  } else if (style === 'bones') {
+    // Classic BombSquad Bones skull face!
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    ctx.arc(96, 118, 25, 0, Math.PI * 2);
+    ctx.arc(160, 118, 25, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#a855f7';
+    ctx.beginPath();
+    ctx.arc(96, 118, 7, 0, Math.PI * 2);
+    ctx.arc(160, 118, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(92, 164, 72, 18);
+    ctx.fillStyle = '#f8fafc';
+    for (let tx = 100; tx < 160; tx += 14) ctx.fillRect(tx, 166, 8, 14);
+    return finalize(key, c);
   }
 
   // Expressive eyes
@@ -335,6 +367,16 @@ export function getCharacterFaceTexture(style: CharacterDef['style'], skinHex: s
     ctx.fillStyle = '#1f2937';
     ctx.beginPath();
     ctx.ellipse(128, 148, 14, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (style === 'wizard' || style === 'santa') {
+    // Fluffy white wizard/Santa beard
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(128, 184, 56, 0, Math.PI);
+    ctx.fill();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(128, 160, 13, 0, Math.PI);
     ctx.fill();
   } else if (style === 'frosty') {
     // Coal smile dots
@@ -461,7 +503,40 @@ export function getTntCrateTexture(): THREE.CanvasTexture {
   return finalize(key, c);
 }
 
-/** Sunlit snowy sparkling ice texture for Lake Frigid (maps.py) */
+/** Sunlit striped green Football Stadium pitch with Blue & Red End Zones (maps.py) */
+export function getFootballStadiumTexture(): THREE.CanvasTexture {
+  const key = 'arena_football_stadium';
+  if (texCache.has(key)) return texCache.get(key)!;
+  const [c, ctx] = makeCanvas(512, 256);
+
+  // Striped stadium turf
+  for (let x = 0; x < 512; x += 32) {
+    ctx.fillStyle = (x / 32) % 2 === 0 ? '#4ec253' : '#3ea945';
+    ctx.fillRect(x, 0, 32, 256);
+  }
+
+  // Blue Left End Zone & Red Right End Zone
+  ctx.fillStyle = 'rgba(37, 99, 235, 0.72)';
+  ctx.fillRect(0, 0, 64, 256);
+  ctx.fillStyle = 'rgba(220, 38, 38, 0.72)';
+  ctx.fillRect(448, 0, 64, 256);
+
+  // Crisp white yard lines & center circle
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 248);
+  for (const x of [64, 128, 192, 256, 320, 384, 448]) {
+    ctx.beginPath();
+    ctx.moveTo(x, 4);
+    ctx.lineTo(x, 252);
+    ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.arc(256, 128, 42, 0, Math.PI * 2);
+  ctx.stroke();
+
+  return finalize(key, c);
+}
 export function getLakeFrigidTexture(): THREE.CanvasTexture {
   const key = 'arena_lake_frigid';
   if (texCache.has(key)) return texCache.get(key)!;

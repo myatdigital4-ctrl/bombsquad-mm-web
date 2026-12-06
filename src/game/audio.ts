@@ -15,6 +15,22 @@ class SoundEngine {
   private musicTimer = 0;
   private musicStep = 0;
   private currentMood: MusicMood = 'menu';
+  private tabHidden = false;
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        this.tabHidden = document.hidden;
+        if (this.ctx) {
+          if (this.tabHidden && this.ctx.state === 'running') {
+            void this.ctx.suspend();
+          } else if (!this.tabHidden && this.ctx.state === 'suspended' && (this.musicEnabled || this.sfxEnabled)) {
+            void this.ctx.resume();
+          }
+        }
+      });
+    }
+  }
 
   public unlock(): void {
     if (!this.ctx) {
@@ -52,7 +68,7 @@ class SoundEngine {
 
     const stepMs = this.currentMood === 'epic' ? 320 : this.currentMood === 'menu' ? 210 : 175;
     this.musicTimer = window.setInterval(() => {
-      if (!this.musicEnabled || !this.ctx || this.ctx.state !== 'running') return;
+      if (!this.musicEnabled || this.tabHidden || !this.ctx || this.ctx.state !== 'running') return;
       this.playMusicBeat(this.musicStep++);
     }, stepMs);
   }

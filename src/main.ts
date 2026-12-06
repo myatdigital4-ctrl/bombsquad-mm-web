@@ -12,9 +12,13 @@ import { BombSquadEngine, HudSnapshot, MatchResult } from './game/engine';
 import { sound } from './game/audio';
 import { getLang, setLang, t } from './i18n/mm';
 import {
+  BombSquadProgress,
   fetchLeaderboard,
   getCurrentUser,
   getOwnProfile,
+  loadBombSquadProgress,
+  loadLocalProgress,
+  saveBombSquadProgress,
   signInWithEmail,
   signOutUser,
   signUpWithEmail,
@@ -22,8 +26,10 @@ import {
   supabase,
   updateDisplayName,
 } from './services/supabase';
+import { MultiplayerRoomService, RoomPeer } from './services/multiplayer';
 
 // ===== DOM References =====
+const topBar = document.querySelector('.top-bar') as HTMLElement;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const popupLayer = document.getElementById('popup-layer') as HTMLDivElement;
 const menuOverlay = document.getElementById('menu-overlay') as HTMLElement;
@@ -45,11 +51,15 @@ const bossHpFill = document.getElementById('boss-hp-fill') as HTMLDivElement;
 const bossShieldFill = document.getElementById('boss-shield-fill') as HTMLDivElement;
 const buffBar = document.getElementById('buff-bar') as HTMLDivElement;
 const killFeed = document.getElementById('kill-feed') as HTMLDivElement;
+const emoteBar = document.getElementById('emote-bar') as HTMLDivElement;
 
 const touchControls = document.getElementById('touch-controls') as HTMLDivElement;
 const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
 const joystickKnob = document.getElementById('joystick-knob') as HTMLDivElement;
 
+const ticketsCount = document.getElementById('tickets-count') as HTMLElement;
+const btnMp = document.getElementById('btn-mp') as HTMLButtonElement;
+const mpBtnLabel = document.getElementById('mp-btn-label') as HTMLSpanElement;
 const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
 const btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
 const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
@@ -59,8 +69,10 @@ const btnLeaderboard = document.getElementById('btn-leaderboard') as HTMLButtonE
 const btnHelp = document.getElementById('btn-help') as HTMLButtonElement;
 const btnAuth = document.getElementById('btn-auth') as HTMLButtonElement;
 const authBtnLabel = document.getElementById('auth-btn-label') as HTMLSpanElement;
+const btnMobileSettings = document.getElementById('btn-mobile-settings') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 const btnPlay = document.getElementById('btn-play') as HTMLButtonElement;
+const btnLocal2P = document.getElementById('btn-local-2p') as HTMLButtonElement;
 
 const modeSelector = document.getElementById('mode-selector') as HTMLDivElement;
 const presetRow = document.getElementById('preset-row') as HTMLDivElement;
@@ -75,6 +87,7 @@ const leaderboardDialog = document.getElementById('leaderboard-dialog') as HTMLD
 const helpDialog = document.getElementById('help-dialog') as HTMLDialogElement;
 const pauseDialog = document.getElementById('pause-dialog') as HTMLDialogElement;
 const resultDialog = document.getElementById('result-dialog') as HTMLDialogElement;
+const mpDialog = document.getElementById('mp-dialog') as HTMLDialogElement;
 
 // Auth dialog inner refs
 const authLoggedOut = document.getElementById('auth-logged-out') as HTMLDivElement;
@@ -98,6 +111,20 @@ const btnLogout = document.getElementById('btn-logout') as HTMLButtonElement;
 const lbModeTabs = document.getElementById('lb-mode-tabs') as HTMLDivElement;
 const leaderboardList = document.getElementById('leaderboard-list') as HTMLDivElement;
 
+// Multiplayer dialog refs
+const mpDisconnectedView = document.getElementById('mp-disconnected-view') as HTMLDivElement;
+const mpConnectedView = document.getElementById('mp-connected-view') as HTMLDivElement;
+const btnMpCreate = document.getElementById('btn-mp-create') as HTMLButtonElement;
+const mpJoinForm = document.getElementById('mp-join-form') as HTMLFormElement;
+const mpCodeInput = document.getElementById('mp-code-input') as HTMLInputElement;
+const mpRoomCodeDisplay = document.getElementById('mp-room-code-display') as HTMLElement;
+const btnMpCopy = document.getElementById('btn-mp-copy') as HTMLButtonElement;
+const mpPeersList = document.getElementById('mp-peers-list') as HTMLDivElement;
+const mpStatusMsg = document.getElementById('mp-status-msg') as HTMLParagraphElement;
+const btnMpStart = document.getElementById('btn-mp-start') as HTMLButtonElement;
+const mpWaitingHost = document.getElementById('mp-waiting-host') as HTMLParagraphElement;
+const btnMpLeave = document.getElementById('btn-mp-leave') as HTMLButtonElement;
+
 // Pause & Result refs
 const btnResume = document.getElementById('btn-resume') as HTMLButtonElement;
 const btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
@@ -119,10 +146,12 @@ let selectedMode: GameMode = 'onslaught';
 let selectedPreset: OnslaughtPreset = 'training';
 let selectedMap: MapChoice = 'auto';
 let selectedChar: CharacterDef = PLAYABLE_CHARACTERS[0];
+let local2P = false;
 let authTabMode: 'login' | 'signup' = 'login';
 let lbActiveMode: GameMode = 'onslaught';
 let currentUser: User | null = null;
 let currentDisplayName = 'BombSquad Player';
+let progress: BombSquadProgress = loadLocalProgress();
 let bannerTimeout = 0;
 
 // Modern Web Guidance fallback for <dialog closedby="any"> on browsers without closedBy (e.g. Safari)
@@ -142,14 +171,44 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
   });
 }
 
+// ===== Online Multiplayer Service =====
+const mp = new MultiplayerRoomService({
+  onPeersChange: renderMpPeers,
+  onStartMatch: (payload) => {
+    selectedMode = payload.mode;
+    selectedPreset = payload.preset;
+    selectedMap = payload.mapChoice;
+    syncModeSelectorUi();
+    if (mpDialog.open) mpDialog.close();
+    launchCurrentSelection();
+  },
+  onRemoteState: (st) => engine.applyRemoteFighterState(st),
+  onRemoteBomb: (b) => engine.spawnRemoteBomb(b),
+  onEmote: (name, emoji) => engine.showRemoteEmote(name, emoji),
+  onStatus: (msg) => {
+    mpStatusMsg.className = 'form-msg success';
+    mpStatusMsg.textContent = msg;
+  },
+});
+
 // ===== Initialize 3D Engine =====
 const engine = new BombSquadEngine(canvas, {
   onHudUpdate: renderHud,
   onBanner: showBanner,
   onPopup: spawnFloatingPopup,
   onKillFeed: pushKillFeed,
+  onLocalStateTick: (st) => {
+    if (mp.isConnected()) mp.broadcastState(st);
+  },
+  onLocalBombThrown: (b) => {
+    if (mp.isConnected()) mp.broadcastBomb(b);
+  },
   onMatchEnd: handleMatchEnd,
 });
+
+function updateTicketsUi(): void {
+  ticketsCount.textContent = progress.tickets.toLocaleString();
+}
 
 function pushKillFeed(text: string): void {
   const item = document.createElement('div');
@@ -168,8 +227,17 @@ function renderHud(hud: HudSnapshot): void {
   hudWave.textContent =
     hud.waveLabel === t('survived') || hud.waveLabel === t('flagTimer')
       ? `${hud.wave}s`
-      : String(hud.wave);
+      : hud.waveLabel === t('ctfGoal')
+        ? `${hud.wave}/3`
+        : hud.waveLabel === t('footballGoal')
+          ? `${hud.wave}/21`
+          : hud.waveLabel === t('ffaGoal')
+            ? `${hud.wave}/10`
+            : String(hud.wave);
+
   hudHpBar.style.width = `${hud.hpPct}%`;
+  hudHpBar.style.backgroundColor =
+    hud.hpPct > 55 ? '#38e58d' : hud.hpPct > 25 ? '#facc15' : '#ef4444';
   hudShieldBar.style.width = `${hud.shieldPct}%`;
   hudBombIcon.textContent = hud.bombIcon;
   hudBombInfo.textContent = hud.bombInfo;
@@ -221,6 +289,18 @@ async function handleMatchEnd(result: MatchResult): Promise<void> {
   hudStats.classList.add('hidden');
   btnPause.classList.add('hidden');
   touchControls.classList.add('hidden');
+  emoteBar.classList.add('hidden');
+
+  // Award Tickets progression (BombSquad style)
+  const earnedTickets = Math.max(10, result.kills * 5 + result.wave * 8 + (result.victory ? 50 : 10));
+  progress = {
+    ...progress,
+    tickets: progress.tickets + earnedTickets,
+    total_kills: progress.total_kills + result.kills,
+    total_wins: progress.total_wins + (result.victory ? 1 : 0),
+  };
+  updateTicketsUi();
+  void saveBombSquadProgress(currentUser, progress);
 
   resultEmoji.textContent = result.victory ? '🏆' : result.mode === 'meteor_shower' ? '☄️' : '💥';
   resultTitle.textContent = result.victory ? t('victoryTitle') : t('defeatTitle');
@@ -235,8 +315,10 @@ async function handleMatchEnd(result: MatchResult): Promise<void> {
     result.mode === 'meteor_shower' ? `${result.wave}s` : String(result.wave);
   resKills.textContent = String(result.kills);
 
+  const ticketNote = ` • +${earnedTickets} 🎟️`;
+
   if (currentUser) {
-    resultSyncStatus.textContent = t('syncSaving');
+    resultSyncStatus.textContent = `${t('syncSaving')}${ticketNote}`;
     if (!resultDialog.open) resultDialog.showModal();
     const res = await submitBombSquadScore({
       user: currentUser,
@@ -248,21 +330,26 @@ async function handleMatchEnd(result: MatchResult): Promise<void> {
       kills: result.kills,
     });
     resultSyncStatus.textContent = res.ok
-      ? t('syncSaved')
-      : `${t('syncError')}: ${res.error ?? ''}`;
+      ? `${t('syncSaved')}${ticketNote}`
+      : `${t('syncError')}: ${res.error ?? ''}${ticketNote}`;
   } else {
-    resultSyncStatus.textContent = t('syncGuest');
+    resultSyncStatus.textContent = `${t('syncGuest')}${ticketNote}`;
     if (!resultDialog.open) resultDialog.showModal();
   }
 }
 
-// ===== Character Picker Rendering =====
+// ===== Character Picker Rendering (Starter + Ticket Unlockables) =====
+function isCharUnlocked(ch: CharacterDef): boolean {
+  return !ch.ticketCost || progress.unlocked_chars.includes(ch.id);
+}
+
 function renderCharacterGrid(): void {
   charSelector.innerHTML = '';
   for (const ch of PLAYABLE_CHARACTERS) {
+    const unlocked = isCharUnlocked(ch);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `char-card${ch.id === selectedChar.id ? ' active' : ''}`;
+    btn.className = `char-card${ch.id === selectedChar.id ? ' active' : ''}${unlocked ? '' : ' locked'}`;
     const hex = `#${ch.color.toString(16).padStart(6, '0')}`;
     const hi = `#${ch.highlight.toString(16).padStart(6, '0')}`;
     const swatch = document.createElement('div');
@@ -274,25 +361,70 @@ function renderCharacterGrid(): void {
     label.textContent = getLang() === 'my' ? ch.nameMm : ch.name;
 
     btn.append(swatch, label);
+    if (!unlocked && ch.ticketCost) {
+      const lock = document.createElement('span');
+      lock.className = 'lock-tag';
+      lock.textContent = `🔒 ${ch.ticketCost}🎟️`;
+      btn.appendChild(lock);
+    }
+
     btn.addEventListener('click', () => {
+      if (unlocked) {
+        selectedChar = ch;
+        renderCharacterGrid();
+        if (mp.isConnected()) void mp.updateCharacter(ch.id);
+        return;
+      }
+      const cost = ch.ticketCost ?? 100;
+      if (progress.tickets < cost) {
+        sound.playBeep(true);
+        showBanner(t('notEnoughTickets'), `${progress.tickets} / ${cost} 🎟️`, 2200);
+        return;
+      }
+      progress = {
+        ...progress,
+        tickets: progress.tickets - cost,
+        unlocked_chars: Array.from(new Set([...progress.unlocked_chars, ch.id])),
+      };
       selectedChar = ch;
+      updateTicketsUi();
       renderCharacterGrid();
+      void saveBombSquadProgress(currentUser, progress);
+      if (mp.isConnected()) void mp.updateCharacter(ch.id);
+      sound.playWaveHorn(true);
+      showBanner(t('unlockedChar'), `${ch.emoji} ${getLang() === 'my' ? ch.nameMm : ch.name}`, 2200);
     });
     charSelector.appendChild(btn);
   }
 }
 
+function syncModeSelectorUi(): void {
+  modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((c) => {
+    c.classList.toggle('active', c.dataset.mode === selectedMode);
+  });
+  presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.preset === selectedPreset);
+  });
+  mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.map === selectedMap);
+  });
+  presetRow.classList.toggle('hidden', selectedMode !== 'onslaught');
+}
+
 // ===== Match Lifecycle Controls =====
 function launchCurrentSelection(): void {
+  topBar.classList.remove('mobile-menu-open');
   if (document.activeElement instanceof HTMLElement) {
     document.activeElement.blur();
   }
   if (resultDialog.open) resultDialog.close();
   if (pauseDialog.open) pauseDialog.close();
+  if (mpDialog.open) mpDialog.close();
   menuOverlay.classList.add('hidden');
   document.body.classList.add('playing');
   hudStats.classList.remove('hidden');
   btnPause.classList.remove('hidden');
+  emoteBar.classList.toggle('hidden', !mp.isConnected());
 
   const isTouchDevice =
     window.matchMedia('(pointer: coarse)').matches ||
@@ -303,7 +435,7 @@ function launchCurrentSelection(): void {
   buffBar.innerHTML = '';
   bossBar.classList.add('hidden');
 
-  engine.startMatch(selectedMode, selectedPreset, selectedChar, selectedMap);
+  engine.startMatch(selectedMode, selectedPreset, selectedChar, selectedMap, local2P);
 }
 
 function showMainMenu(): void {
@@ -314,6 +446,7 @@ function showMainMenu(): void {
   hudStats.classList.add('hidden');
   btnPause.classList.add('hidden');
   touchControls.classList.add('hidden');
+  emoteBar.classList.add('hidden');
   bannerOverlay.classList.add('hidden');
   bossBar.classList.add('hidden');
   buffBar.innerHTML = '';
@@ -322,13 +455,11 @@ function showMainMenu(): void {
   engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
 }
 
-// ===== Mode, Preset & Map Selectors =====
+// ===== Mode, Preset, Map & 2P Selectors =====
 modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) => {
   card.addEventListener('click', () => {
     selectedMode = card.dataset.mode as GameMode;
-    modeSelector.querySelectorAll('.mode-card').forEach((c) => c.classList.remove('active'));
-    card.classList.add('active');
-    presetRow.classList.toggle('hidden', selectedMode !== 'onslaught');
+    syncModeSelectorUi();
     engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
 });
@@ -336,8 +467,7 @@ modeSelector.querySelectorAll<HTMLButtonElement>('.mode-card').forEach((card) =>
 presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) => {
   pill.addEventListener('click', () => {
     selectedPreset = pill.dataset.preset as OnslaughtPreset;
-    presetSelector.querySelectorAll('.preset-pill').forEach((p) => p.classList.remove('active'));
-    pill.classList.add('active');
+    syncModeSelectorUi();
     engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
 });
@@ -345,10 +475,14 @@ presetSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill
 mapSelector.querySelectorAll<HTMLButtonElement>('.preset-pill').forEach((pill) => {
   pill.addEventListener('click', () => {
     selectedMap = pill.dataset.map as MapChoice;
-    mapSelector.querySelectorAll('.preset-pill').forEach((p) => p.classList.remove('active'));
-    pill.classList.add('active');
+    syncModeSelectorUi();
     engine.previewArenaForMode(selectedMode, selectedPreset, selectedMap);
   });
+});
+
+btnLocal2P.addEventListener('click', () => {
+  local2P = !local2P;
+  btnLocal2P.classList.toggle('active', local2P);
 });
 
 btnPlay.addEventListener('click', launchCurrentSelection);
@@ -357,6 +491,117 @@ btnResultMenu.addEventListener('click', showMainMenu);
 btnResultLb.addEventListener('click', () => {
   if (resultDialog.open) resultDialog.close();
   openLeaderboard(selectedMode);
+});
+
+// ===== Online Multiplayer UI =====
+function renderMpPeers(peers: RoomPeer[]): void {
+  const code = mp.getRoomCode();
+  const connected = mp.isConnected() && code !== null;
+  mpDisconnectedView.classList.toggle('hidden', connected);
+  mpConnectedView.classList.toggle('hidden', !connected);
+  btnMp.classList.toggle('connected', connected);
+
+  if (!connected) {
+    mpBtnLabel.textContent = t('onlineRoom');
+    mpPeersList.innerHTML = '';
+    return;
+  }
+
+  mpBtnLabel.textContent = `${code} (${peers.length})`;
+  mpRoomCodeDisplay.textContent = code;
+  const isHost = mp.getIsHost();
+  btnMpStart.classList.toggle('hidden', !isHost);
+  mpWaitingHost.classList.toggle('hidden', isHost);
+
+  mpPeersList.innerHTML = '';
+  for (const p of peers) {
+    const ch = PLAYABLE_CHARACTERS.find((c) => c.id === p.charId) ?? PLAYABLE_CHARACTERS[0];
+    const row = document.createElement('div');
+    row.className = 'mp-peer-row';
+    const left = document.createElement('span');
+    left.textContent = `${ch.emoji} ${p.name}${p.peerId === mp.getPeerId() ? ' (You)' : ''}`;
+    const right = document.createElement('span');
+    right.textContent = p.isHost ? '👑 Host' : '🎮 Ready';
+    row.append(left, right);
+    mpPeersList.appendChild(row);
+  }
+}
+
+btnMp.addEventListener('click', () => {
+  topBar.classList.remove('mobile-menu-open');
+  mpStatusMsg.textContent = '';
+  if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
+  mpDialog.showModal();
+});
+mpDialog.addEventListener('close', () => {
+  if (engine.isPlaying() && engine.isPaused() && !pauseDialog.open) engine.setPaused(false);
+});
+
+btnMpCreate.addEventListener('click', async () => {
+  btnMpCreate.disabled = true;
+  mpStatusMsg.textContent = t('loading');
+  try {
+    const code = await mp.createRoom(currentDisplayName, selectedChar.id);
+    mpRoomCodeDisplay.textContent = code;
+    renderMpPeers(mp.getPeers());
+  } catch (err) {
+    mpStatusMsg.className = 'form-msg error';
+    mpStatusMsg.textContent = String(err);
+  } finally {
+    btnMpCreate.disabled = false;
+  }
+});
+
+mpJoinForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = mpCodeInput.value.trim().toUpperCase();
+  if (!code) return;
+  mpStatusMsg.textContent = t('loading');
+  try {
+    await mp.joinRoom(code, currentDisplayName, selectedChar.id, false);
+    renderMpPeers(mp.getPeers());
+  } catch (err) {
+    mpStatusMsg.className = 'form-msg error';
+    mpStatusMsg.textContent = String(err);
+  }
+});
+
+btnMpCopy.addEventListener('click', async () => {
+  const code = mp.getRoomCode();
+  if (!code) return;
+  const inviteUrl = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+  try {
+    await navigator.clipboard.writeText(inviteUrl);
+    btnMpCopy.textContent = t('copied');
+    window.setTimeout(() => {
+      btnMpCopy.textContent = t('copyInvite');
+    }, 1800);
+  } catch {
+    mpStatusMsg.textContent = inviteUrl;
+  }
+});
+
+btnMpStart.addEventListener('click', () => {
+  mp.broadcastStart({
+    mode: selectedMode,
+    preset: selectedPreset,
+    mapChoice: selectedMap,
+  });
+  launchCurrentSelection();
+});
+
+btnMpLeave.addEventListener('click', async () => {
+  await mp.leaveRoom();
+  emoteBar.classList.add('hidden');
+  renderMpPeers([]);
+});
+
+emoteBar.querySelectorAll<HTMLButtonElement>('.emote-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const emoji = btn.dataset.emote ?? '💣';
+    mp.broadcastEmote(emoji);
+    engine.showRemoteEmote(currentDisplayName, emoji);
+  });
 });
 
 // Pause handling
@@ -385,11 +630,29 @@ pauseDialog.addEventListener('close', () => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && engine.isPlaying() && !authDialog.open && !leaderboardDialog.open && !helpDialog.open) {
+  if (
+    e.code === 'Escape' &&
+    engine.isPlaying() &&
+    !authDialog.open &&
+    !leaderboardDialog.open &&
+    !helpDialog.open &&
+    !mpDialog.open
+  ) {
     if (!pauseDialog.open) {
       e.preventDefault();
       togglePause();
     }
+  }
+});
+
+// Mobile Settings Drawer Toggle
+btnMobileSettings.addEventListener('click', (e) => {
+  e.stopPropagation();
+  topBar.classList.toggle('mobile-menu-open');
+});
+document.addEventListener('click', (e) => {
+  if (!topBar.contains(e.target as Node)) {
+    topBar.classList.remove('mobile-menu-open');
   }
 });
 
@@ -400,6 +663,7 @@ btnLang.addEventListener('click', () => {
   btnLang.textContent = next === 'my' ? 'မြန်မာ' : 'EN';
   renderCharacterGrid();
   refreshAccountLabels();
+  renderMpPeers(mp.getPeers());
 });
 
 const qualityCycle: QualityTier[] = ['high', 'medium', 'low'];
@@ -423,6 +687,7 @@ btnSound.addEventListener('click', () => {
 });
 
 btnFullscreen.addEventListener('click', () => {
+  topBar.classList.remove('mobile-menu-open');
   if (!document.fullscreenElement) {
     void document.documentElement.requestFullscreen?.();
   } else {
@@ -431,6 +696,7 @@ btnFullscreen.addEventListener('click', () => {
 });
 
 btnHelp.addEventListener('click', () => {
+  topBar.classList.remove('mobile-menu-open');
   if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
   helpDialog.showModal();
 });
@@ -524,6 +790,9 @@ async function syncUserState(user: User | null): Promise<void> {
   } else {
     currentDisplayName = 'BombSquad Player';
   }
+  progress = await loadBombSquadProgress(user);
+  updateTicketsUi();
+  renderCharacterGrid();
   refreshAccountLabels();
 }
 
@@ -541,6 +810,7 @@ document.querySelectorAll<HTMLButtonElement>('.auth-tab').forEach((tab) => {
 });
 
 btnAuth.addEventListener('click', () => {
+  topBar.classList.remove('mobile-menu-open');
   authMessage.textContent = '';
   profileMessage.textContent = '';
   if (engine.isPlaying() && !engine.isPaused()) engine.setPaused(true);
@@ -602,8 +872,9 @@ btnLogout.addEventListener('click', async () => {
   authDialog.close();
 });
 
-// ===== Leaderboard UI =====
+// ===== Leaderboard UI (with Explicit Error & Retry) =====
 async function openLeaderboard(mode: GameMode = selectedMode): Promise<void> {
+  topBar.classList.remove('mobile-menu-open');
   lbActiveMode = mode;
   lbModeTabs.querySelectorAll<HTMLButtonElement>('.lb-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.lbMode === mode);
@@ -615,11 +886,29 @@ async function openLeaderboard(mode: GameMode = selectedMode): Promise<void> {
 
 async function loadLeaderboardRows(mode: GameMode): Promise<void> {
   leaderboardList.innerHTML = `<p class="lb-empty">${t('loading')}</p>`;
-  const rows = await fetchLeaderboard(mode);
+  const { entries: rows, error } = await fetchLeaderboard(mode);
+
+  if (error) {
+    leaderboardList.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'lb-error-box';
+    const msg = document.createElement('div');
+    msg.textContent = `${t('lbError')} (${error})`;
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'secondary-btn';
+    retryBtn.textContent = t('retry');
+    retryBtn.addEventListener('click', () => void loadLeaderboardRows(mode));
+    box.append(msg, retryBtn);
+    leaderboardList.appendChild(box);
+    return;
+  }
+
   if (rows.length === 0) {
     leaderboardList.innerHTML = `<p class="lb-empty">${t('lbEmpty')}</p>`;
     return;
   }
+
   leaderboardList.innerHTML = '';
   rows.forEach((entry, idx) => {
     const row = document.createElement('div');
@@ -639,7 +928,11 @@ async function loadLeaderboardRows(mode: GameMode): Promise<void> {
     meta.textContent =
       mode === 'meteor_shower' || mode === 'king_of_the_hill'
         ? `${entry.wave}s • ${entry.kills} KO`
-        : `${t('wave')} ${entry.wave} • ${entry.kills} KO`;
+        : mode === 'ctf'
+          ? `${entry.wave}/3 🏁 • ${entry.kills} KO`
+          : mode === 'football'
+            ? `${entry.wave} pts • ${entry.kills} KO`
+            : `${t('wave')} ${entry.wave} • ${entry.kills} KO`;
 
     const scoreEl = document.createElement('span');
     scoreEl.className = 'lb-score';
@@ -665,8 +958,26 @@ lbModeTabs.querySelectorAll<HTMLButtonElement>('.lb-tab').forEach((tab) => {
 
 // ===== Boot =====
 setLang('my');
+updateTicketsUi();
 renderCharacterGrid();
 void getCurrentUser().then(syncUserState);
 supabase.auth.onAuthStateChange((_event, session) => {
   void syncUserState(session?.user ?? null);
 });
+
+// Check shareable ?room=XXXX invite link
+const urlRoom = new URLSearchParams(window.location.search).get('room');
+if (urlRoom && /^[A-Za-z0-9]{3,6}$/.test(urlRoom.trim())) {
+  mpCodeInput.value = urlRoom.trim().toUpperCase();
+  mpDialog.showModal();
+  void mp.joinRoom(urlRoom.trim().toUpperCase(), currentDisplayName, selectedChar.id, false).then(() => {
+    renderMpPeers(mp.getPeers());
+  });
+}
+
+// Register Offline PWA Service Worker
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

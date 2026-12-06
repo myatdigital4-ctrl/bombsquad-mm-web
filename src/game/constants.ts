@@ -12,9 +12,22 @@
  * - bascenev1lib/maps.py
  */
 
-export type GameMode = 'onslaught' | 'last_stand' | 'meteor_shower' | 'king_of_the_hill' | 'ffa';
+export type GameMode =
+  | 'onslaught'
+  | 'last_stand'
+  | 'meteor_shower'
+  | 'king_of_the_hill'
+  | 'ffa'
+  | 'ctf'
+  | 'football';
 export type OnslaughtPreset = 'training' | 'rookie' | 'pro' | 'uber' | 'endless';
-export type ArenaId = 'doom_shroom' | 'courtyard' | 'rampage' | 'bridgit' | 'lake_frigid';
+export type ArenaId =
+  | 'doom_shroom'
+  | 'courtyard'
+  | 'rampage'
+  | 'bridgit'
+  | 'lake_frigid'
+  | 'football_stadium';
 export type MapChoice = 'auto' | ArenaId;
 export type QualityTier = 'low' | 'medium' | 'high';
 export type BombType = 'normal' | 'ice' | 'sticky' | 'impact' | 'land_mine' | 'tnt';
@@ -140,10 +153,24 @@ export interface CharacterDef {
   emoji: string;
   color: number;
   highlight: number;
-  style: 'spaz' | 'kronk' | 'zoe' | 'mel' | 'ninja' | 'pirate' | 'bear' | 'frosty';
+  ticketCost?: number;
+  style:
+    | 'spaz'
+    | 'kronk'
+    | 'zoe'
+    | 'mel'
+    | 'ninja'
+    | 'pirate'
+    | 'bear'
+    | 'frosty'
+    | 'cyborg'
+    | 'wizard'
+    | 'bones'
+    | 'santa'
+    | 'pixie';
 }
 
-// Authentic characters from spazappearance.py
+// Authentic characters from spazappearance.py (8 starter + 5 Ticket-unlockable legends!)
 export const PLAYABLE_CHARACTERS: CharacterDef[] = [
   { id: 'spaz', name: 'Spaz', nameMm: 'စပတ်ဇ်', emoji: '😎', color: 0x2563eb, highlight: 0xff5b45, style: 'spaz' },
   { id: 'kronk', name: 'Kronk', nameMm: 'ခရွန့်', emoji: '🪓', color: 0x6b7f5e, highlight: 0xf59e0b, style: 'kronk' },
@@ -153,6 +180,11 @@ export const PLAYABLE_CHARACTERS: CharacterDef[] = [
   { id: 'pirate', name: 'Jack Morgan', nameMm: 'ဓားပြ', emoji: '🏴‍☠️', color: 0xdc2626, highlight: 0xfde047, style: 'pirate' },
   { id: 'bear', name: 'Bernard', nameMm: 'ဝက်ဝံ', emoji: '🐻', color: 0x7c4a26, highlight: 0xd97706, style: 'bear' },
   { id: 'frosty', name: 'Frosty', nameMm: 'နှင်းလူသား', emoji: '⛄', color: 0xf1f5f9, highlight: 0x38bdf8, style: 'frosty' },
+  { id: 'cyborg', name: 'B-9000', nameMm: 'စက်ရုပ်', emoji: '🤖', color: 0x64748b, highlight: 0x22d3ee, ticketCost: 100, style: 'cyborg' },
+  { id: 'wizard', name: 'Grumbledorf', nameMm: 'မှော်ဆရာ', emoji: '🧙', color: 0x4338ca, highlight: 0xfacc15, ticketCost: 150, style: 'wizard' },
+  { id: 'bones', name: 'Bones', nameMm: 'အရိုးစု', emoji: '💀', color: 0xe2e8f0, highlight: 0x9333ea, ticketCost: 200, style: 'bones' },
+  { id: 'santa', name: 'Santa Claus', nameMm: 'ဆန်တာ', emoji: '🎅', color: 0xdc2626, highlight: 0xffffff, ticketCost: 250, style: 'santa' },
+  { id: 'pixie', name: 'Pixel', nameMm: 'နတ်သမီး', emoji: '🧚', color: 0xec4899, highlight: 0x67e8f9, ticketCost: 300, style: 'pixie' },
 ];
 
 export type BotArchetypeId =
@@ -391,6 +423,21 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     hemiGround: 0x7cb8d8,
     hasTnt: true,
     tntPos: [0, -1.8],
+  },
+  football_stadium: {
+    id: 'football_stadium',
+    nameMm: 'Football ဘောလုံးကွင်း',
+    nameEn: 'Football Stadium',
+    shape: 'rect',
+    radiusX: 12.6,
+    radiusZ: 6.8,
+    skyTheme: 'castle',
+    fogColor: 0x99d0f5,
+    sunColor: 0xfff8dc,
+    hemiSky: 0xe6f4ff,
+    hemiGround: 0x3e8c47,
+    hasTnt: false,
+    tntPos: [0, 0],
   },
 };
 

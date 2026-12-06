@@ -14,12 +14,24 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
     autoRefreshToken: true,
     detectSessionInUrl: true,
   },
+  realtime: {
+    params: {
+      eventsPerSecond: 20,
+    },
+  },
 });
 
 export interface PlayerProfile {
   id: string;
   email: string | null;
   display_name: string | null;
+}
+
+export interface BombSquadProgress {
+  tickets: number;
+  unlocked_chars: string[];
+  total_kills: number;
+  total_wins: number;
 }
 
 export interface LeaderboardEntry {
@@ -32,6 +44,47 @@ export interface LeaderboardEntry {
   wave: number;
   kills: number;
   updated_at: string;
+}
+
+export interface LeaderboardResult {
+  entries: LeaderboardEntry[];
+  error: string | null;
+}
+
+const DEFAULT_UNLOCKED = ['spaz', 'kronk', 'zoe', 'mel', 'ninja', 'pirate', 'bear', 'frosty'];
+const LOCAL_PROGRESS_KEY = 'bombsquad_mm_progress_v4';
+
+export function loadLocalProgress(): BombSquadProgress {
+  try {
+    const raw = localStorage.getItem(LOCAL_PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<BombSquadProgress>;
+      return {
+        tickets: typeof parsed.tickets === 'number' ? Math.max(0, parsed.tickets) : 150,
+        unlocked_chars: Array.isArray(parsed.unlocked_chars)
+          ? Array.from(new Set([...DEFAULT_UNLOCKED, ...parsed.unlocked_chars]))
+          : [...DEFAULT_UNLOCKED],
+        total_kills: typeof parsed.total_kills === 'number' ? parsed.total_kills : 0,
+        total_wins: typeof parsed.total_wins === 'number' ? parsed.total_wins : 0,
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return {
+    tickets: 150,
+    unlocked_chars: [...DEFAULT_UNLOCKED],
+    total_kills: 0,
+    total_wins: 0,
+  };
+}
+
+export function saveLocalProgress(progress: BombSquadProgress): void {
+  try {
+    localStorage.setItem(LOCAL_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export async function getCurrentUser(): Promise<User | null> {
@@ -47,6 +100,61 @@ export async function getOwnProfile(userId: string): Promise<PlayerProfile | nul
     .maybeSingle();
   if (error) return null;
   return data;
+}
+
+export async function loadBombSquadProgress(user: User | null): Promise<BombSquadProgress> {
+  const local = loadLocalProgress();
+  if (!user) return local;
+
+  const { data, error } = await supabase
+    .from('bombsquad_profiles')
+    .select('tickets, unlocked_chars, total_kills, total_wins')
+    .eq('user_id', user.id)
+    .maybeSingle();
+
+  if (error || !data) {
+    // Create initial row for this authenticated user
+    await supabase.from('bombsquad_profiles').upsert(
+      {
+        user_id: user.id,
+        tickets: local.tickets,
+        unlocked_chars: local.unlocked_chars,
+        total_kills: local.total_kills,
+        total_wins: local.total_wins,
+      },
+      { onConflict: 'user_id' },
+    );
+    return local;
+  }
+
+  const merged: BombSquadProgress = {
+    tickets: Math.max(data.tickets ?? 150, local.tickets),
+    unlocked_chars: Array.from(
+      new Set([...DEFAULT_UNLOCKED, ...(data.unlocked_chars ?? []), ...local.unlocked_chars]),
+    ),
+    total_kills: Math.max(data.total_kills ?? 0, local.total_kills),
+    total_wins: Math.max(data.total_wins ?? 0, local.total_wins),
+  };
+  saveLocalProgress(merged);
+  return merged;
+}
+
+export async function saveBombSquadProgress(
+  user: User | null,
+  progress: BombSquadProgress,
+): Promise<void> {
+  saveLocalProgress(progress);
+  if (!user) return;
+  await supabase.from('bombsquad_profiles').upsert(
+    {
+      user_id: user.id,
+      tickets: progress.tickets,
+      unlocked_chars: progress.unlocked_chars,
+      total_kills: progress.total_kills,
+      total_wins: progress.total_wins,
+    },
+    { onConflict: 'user_id' },
+  );
 }
 
 export async function updateDisplayName(userId: string, displayName: string): Promise<string | null> {
@@ -86,11 +194,6 @@ export async function signOutUser(): Promise<void> {
   await supabase.auth.signOut();
 }
 
-/**
- * Saves the player's best score to:
- * 1) public.bombsquad_scores (per-mode public leaderboard, only keeps highest score)
- * 2) public.game_scores (Myat Digital unified game_scores table, game_key = 'bombsquad_mm')
- */
 export async function submitBombSquadScore(params: {
   user: User;
   displayName: string;
@@ -103,7 +206,6 @@ export async function submitBombSquadScore(params: {
   const cleanName = params.displayName.trim().slice(0, 32) || 'BombSquad Player';
   const score = Math.max(0, Math.floor(params.score));
 
-  // 1. Check existing best in bombsquad_scores for this user + mode
   const { data: existing } = await supabase
     .from('bombsquad_scores')
     .select('score, wave, kills')
@@ -132,7 +234,6 @@ export async function submitBombSquadScore(params: {
     return { ok: false, error: bsErr.message };
   }
 
-  // 2. Also sync personal overall high score to Myat Digital's existing game_scores table
   const { data: existingOverall } = await supabase
     .from('game_scores')
     .select('score')
@@ -153,7 +254,8 @@ export async function submitBombSquadScore(params: {
   return { ok: true };
 }
 
-export async function fetchLeaderboard(mode: GameMode): Promise<LeaderboardEntry[]> {
+/** Explicitly surfaces Supabase errors instead of silently returning [] */
+export async function fetchLeaderboard(mode: GameMode): Promise<LeaderboardResult> {
   const { data, error } = await supabase
     .from('bombsquad_scores')
     .select('id, user_id, display_name, mode, preset, score, wave, kills, updated_at')
@@ -161,6 +263,8 @@ export async function fetchLeaderboard(mode: GameMode): Promise<LeaderboardEntry
     .order('score', { ascending: false })
     .limit(20);
 
-  if (error || !data) return [];
-  return data as LeaderboardEntry[];
+  if (error) {
+    return { entries: [], error: error.message };
+  }
+  return { entries: (data ?? []) as LeaderboardEntry[], error: null };
 }
