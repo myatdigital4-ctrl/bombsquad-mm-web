@@ -20,13 +20,16 @@ import {
   POWERUP_EXPIRE_TIME,
   POWERUP_FLASH_TIME,
   PowerupType,
+  QualityTier,
 } from './constants';
 import {
   FighterRig,
   buildArenaGroup,
   createBombMesh,
   createFighterRig,
+  createKothFlag,
   createPowerupMesh,
+  createSpawnerPortal,
 } from './meshes';
 import { t } from '../i18n/mm';
 
@@ -60,6 +63,7 @@ export interface EngineCallbacks {
 interface FighterEntity {
   id: number;
   isPlayer: boolean;
+  isMenuDemo?: boolean;
   archetype?: BotArchetype;
   rig: FighterRig;
   pos: THREE.Vector3;
@@ -76,6 +80,7 @@ interface FighterEntity {
   curseTimer: number | null;
   punchCooldown: number;
   punchAnim: number;
+  spinPunch: boolean;
   boxingGlovesTimer: number;
   bombType: BombType;
   bombTypeTimer: number;
@@ -86,11 +91,13 @@ interface FighterEntity {
   heldFighter: FighterEntity | null;
   carriedBy: FighterEntity | null;
   walkPhase: number;
-  aiThinkTimer: number;
   aiThrowTimer: number;
+  aiWindupTimer: number;
+  aiPunchRollTimer: number;
   pointsMult: number;
-  lastHitByPlayer: boolean;
   invincibleTimer: number;
+  stunImmuneTimer: number;
+  ragdollSpin: number;
 }
 
 interface BombEntity {
@@ -103,12 +110,13 @@ interface BombEntity {
   vel: THREE.Vector3;
   age: number;
   fuseLeft: number | null;
+  initialFuse: number;
   armed: boolean;
   exploded: boolean;
   stuckTo: FighterEntity | null;
   stuckOffset: THREE.Vector3;
   heldBy: FighterEntity | null;
-  warnBeeped: boolean;
+  targetRing?: THREE.Mesh;
 }
 
 interface PowerupEntity {
@@ -121,13 +129,30 @@ interface PowerupEntity {
   collected: boolean;
 }
 
+interface SpawnerBeacon {
+  type: BotArchetypeId;
+  pos: THREE.Vector3;
+  mesh: THREE.Group;
+  timer: number;
+  duration: number;
+}
+
 interface Particle {
   mesh: THREE.Mesh;
   vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
   age: number;
   maxAge: number;
   scaleStart: number;
   scaleEnd: number;
+  gravityMult: number;
+}
+
+interface BlastLight {
+  light: THREE.PointLight;
+  age: number;
+  maxAge: number;
+  peakIntensity: number;
 }
 
 interface Shockwave {
@@ -148,9 +173,11 @@ const FLOOR_Y = 0;
 const KILL_Y = -9.5;
 
 const sharedVfxGeo = {
-  sphere: new THREE.SphereGeometry(0.22, 8, 6),
-  ring: new THREE.RingGeometry(0.65, 1.0, 28),
-  scorch: new THREE.CircleGeometry(1, 22),
+  sphere: new THREE.SphereGeometry(0.28, 10, 8),
+  cube: new THREE.BoxGeometry(0.24, 0.24, 0.24),
+  ring: new THREE.RingGeometry(0.65, 1.0, 32),
+  scorch: new THREE.CircleGeometry(1, 24),
+  targetRing: new THREE.RingGeometry(0.5, 0.85, 24),
 };
 
 export class BombSquadEngine {
@@ -159,8 +186,12 @@ export class BombSquadEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private hemiLight!: THREE.HemisphereLight;
+  private sunLight!: THREE.DirectionalLight;
+
   private arenaGroup: THREE.Group | null = null;
   private arenaDef: ArenaDef = ARENAS.doom_shroom;
+  private quality: QualityTier = 'high';
 
   private running = false;
   private paused = false;
@@ -172,7 +203,6 @@ export class BombSquadEngine {
   // Match state
   private mode: GameMode = 'onslaught';
   private preset: OnslaughtPreset = 'training';
-  private playerChar: CharacterDef = PLAYABLE_CHARACTERS[0];
   private score = 0;
   private wave = 1;
   private kills = 0;
@@ -181,16 +211,27 @@ export class BombSquadEngine {
   private waveHurtFlag = false;
   private matchEnded = false;
   private cameraShake = 0;
+  private hitStopTimer = 0;
   private menuOrbitAngle = 0;
+  private comboCount = 0;
+  private comboTimer = 0;
 
   // Entities
   private player: FighterEntity | null = null;
   private bots: FighterEntity[] = [];
   private bombs: BombEntity[] = [];
   private powerups: PowerupEntity[] = [];
+  private spawners: SpawnerBeacon[] = [];
   private particles: Particle[] = [];
+  private blastLights: BlastLight[] = [];
   private shockwaves: Shockwave[] = [];
   private scorches: ScorchMark[] = [];
+
+  // KOTH state (kingofthehill.py)
+  private kothFlag: { group: THREE.Group; cloth: THREE.Mesh; zoneRing: THREE.Mesh } | null = null;
+  private kothHoldRemaining = 30;
+  private kothTickAccum = 0;
+  private kothSpawnTimer = 1.2;
 
   // Mode timers
   private powerupTimer = 3.5;
@@ -199,13 +240,14 @@ export class BombSquadEngine {
   private tntRespawnTimer = 0;
   private waveDelayTimer = 0;
   private pendingWaveSpawns: Array<{ type: BotArchetypeId; delay: number }> = [];
+  private demoRespawnTimer = 0;
 
-  // Last Stand state (from thelaststand.py)
+  // Last Stand state
   private lsSpawnRates: Array<{ type: BotArchetypeId; spawnrate: number; increase: number; dincrease: number }> = [];
   private lsBotInterval = 3.0;
   private lsBotTimer = 1.0;
 
-  // Meteor Shower state (from meteorshower.py)
+  // Meteor Shower state
   private meteorTime = 2.0;
   private meteorDropTimer = 2.0;
   private meteorDecTimer = 2.5;
@@ -218,6 +260,7 @@ export class BombSquadEngine {
   private bombHoldStart = 0;
   private bombPressed = false;
   private hudSyncAccum = 0;
+  private aimReticle: THREE.Mesh | null = null;
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -228,23 +271,21 @@ export class BombSquadEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x160e30);
-    this.scene.fog = new THREE.FogExp2(0x160e30, 0.017);
-
-    this.camera = new THREE.PerspectiveCamera(44, 1, 0.5, 140);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.5, 160);
     this.camera.position.set(0, 14.5, 16.5);
     this.camera.lookAt(0, 0.5, 0);
 
     this.setupLighting();
     this.buildPowerupPool();
+    this.setQuality('high');
     this.loadArena('doom_shroom');
+    this.startMenuAttractBattle();
     this.resize();
     this.bindInput();
 
@@ -254,26 +295,43 @@ export class BombSquadEngine {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3b1d5e, 0.85);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0xd8f8ff, 0x4e8c5b, 1.05);
+    this.scene.add(this.hemiLight);
 
-    const sun = new THREE.DirectionalLight(0xfff4d6, 1.55);
-    sun.position.set(11, 20, 12);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 55;
+    this.sunLight = new THREE.DirectionalLight(0xfff8e1, 1.75);
+    this.sunLight.position.set(12, 22, 13);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 60;
     const d = 16;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.001;
-    this.scene.add(sun);
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0008;
+    this.scene.add(this.sunLight);
 
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
-    rim.position.set(-14, 9, -12);
+    const rim = new THREE.DirectionalLight(0x7dd3fc, 0.5);
+    rim.position.set(-14, 10, -12);
     this.scene.add(rim);
+  }
+
+  public setQuality(tier: QualityTier): void {
+    this.quality = tier;
+    const maxPr = tier === 'high' ? 2 : tier === 'medium' ? 1.5 : 1;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPr));
+    this.renderer.shadowMap.enabled = tier !== 'low';
+    const smSize = tier === 'high' ? 2048 : 1024;
+    if (this.sunLight.shadow.mapSize.x !== smSize) {
+      this.sunLight.shadow.mapSize.set(smSize, smSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+  }
+
+  public getQuality(): QualityTier {
+    return this.quality;
   }
 
   private buildPowerupPool(): void {
@@ -297,11 +355,13 @@ export class BombSquadEngine {
     const arenaId = this.resolveArena(mode, preset);
     if (this.arenaDef.id !== arenaId) {
       this.loadArena(arenaId);
+      if (this.inMenu) this.startMenuAttractBattle();
     }
   }
 
   private resolveArena(mode: GameMode, preset: OnslaughtPreset): ArenaId {
     if (mode === 'last_stand' || mode === 'meteor_shower') return 'rampage';
+    if (mode === 'king_of_the_hill') return 'doom_shroom';
     if (preset === 'rookie' || preset === 'uber') return 'courtyard';
     return 'doom_shroom';
   }
@@ -313,6 +373,13 @@ export class BombSquadEngine {
     this.arenaDef = ARENAS[arenaId];
     this.arenaGroup = buildArenaGroup(arenaId);
     this.scene.add(this.arenaGroup);
+
+    // Apply sunlit maps.py atmosphere lighting!
+    this.scene.background = new THREE.Color(this.arenaDef.fogColor);
+    this.scene.fog = new THREE.FogExp2(this.arenaDef.fogColor, 0.0085);
+    this.hemiLight.color.setHex(this.arenaDef.hemiSky);
+    this.hemiLight.groundColor.setHex(this.arenaDef.hemiGround);
+    this.sunLight.color.setHex(this.arenaDef.sunColor);
   }
 
   private clearEntities(): void {
@@ -321,18 +388,57 @@ export class BombSquadEngine {
       this.player = null;
     }
     for (const b of this.bots) this.scene.remove(b.rig.root);
-    for (const b of this.bombs) this.scene.remove(b.mesh);
+    for (const b of this.bombs) {
+      this.scene.remove(b.mesh);
+      if (b.targetRing) this.scene.remove(b.targetRing);
+    }
     for (const p of this.powerups) this.scene.remove(p.mesh);
+    for (const sp of this.spawners) this.scene.remove(sp.mesh);
     for (const pt of this.particles) this.scene.remove(pt.mesh);
+    for (const bl of this.blastLights) this.scene.remove(bl.light);
     for (const sw of this.shockwaves) this.scene.remove(sw.mesh);
     for (const sc of this.scorches) this.scene.remove(sc.mesh);
+    if (this.kothFlag) {
+      this.scene.remove(this.kothFlag.group);
+      this.kothFlag = null;
+    }
+    if (this.aimReticle) {
+      this.scene.remove(this.aimReticle);
+      this.aimReticle = null;
+    }
     this.bots = [];
     this.bombs = [];
     this.powerups = [];
+    this.spawners = [];
     this.particles = [];
+    this.blastLights = [];
     this.shockwaves = [];
     this.scorches = [];
     this.pendingWaveSpawns = [];
+  }
+
+  /** Authentic BombSquad mainmenu.py live AI attract-mode battle behind the menu! */
+  private startMenuAttractBattle(): void {
+    this.clearEntities();
+    const demoTypes: BotArchetypeId[] = ['BomberBot', 'BrawlerBot', 'StickyBot', 'ChargerBot'];
+    demoTypes.forEach((tid, i) => {
+      const a = (i / demoTypes.length) * Math.PI * 2;
+      const arch = BOT_ARCHETYPES[tid];
+      const bot = this.spawnFighter({
+        isPlayer: false,
+        isMenuDemo: true,
+        color: i === 0 ? 0x2563eb : arch.color,
+        highlight: i === 0 ? 0xff5b45 : arch.highlight,
+        style: arch.style,
+        pos: new THREE.Vector3(Math.cos(a) * 5.2, 2.0, Math.sin(a) * 4.2),
+        hp: arch.hp,
+        archetype: arch,
+      });
+      this.bots.push(bot);
+    });
+    this.spawnTntCrate();
+    this.spawnRandomPowerup();
+    this.demoRespawnTimer = 2.0;
   }
 
   public startMatch(mode: GameMode, preset: OnslaughtPreset, character: CharacterDef): void {
@@ -340,7 +446,6 @@ export class BombSquadEngine {
     this.clearEntities();
     this.mode = mode;
     this.preset = preset;
-    this.playerChar = character;
     this.inMenu = false;
     this.paused = false;
     this.matchEnded = false;
@@ -348,40 +453,54 @@ export class BombSquadEngine {
     this.score = 0;
     this.wave = 1;
     this.kills = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
     this.matchElapsed = 0;
     this.cameraShake = 0;
+    this.hitStopTimer = 0;
     this.lastPowerupType = null;
     this.waveHurtFlag = false;
-    this.timeScale = mode === 'last_stand' ? 0.62 : 1.0; // thelaststand.py: slow_motion = True
+    this.timeScale = mode === 'last_stand' ? 0.62 : 1.0;
+
+    sound.setMusicMood(
+      mode === 'last_stand' ? 'epic' : mode === 'meteor_shower' ? 'survival' : 'onslaught',
+    );
 
     const arenaId = this.resolveArena(mode, preset);
     this.loadArena(arenaId);
 
-    // Spawn player
     this.player = this.spawnFighter({
       isPlayer: true,
       color: character.color,
       highlight: character.highlight,
       style: character.style,
-      pos: new THREE.Vector3(0, 1.2, 1.4),
-      hp: 100,
+      pos: new THREE.Vector3(0, 1.2, 2.2),
+      hp: 150,
     });
 
+    // Subtle glowing aim landing indicator when player holds a bomb
+    this.aimReticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.72, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+    );
+    this.aimReticle.rotation.x = -Math.PI / 2;
+    this.aimReticle.visible = false;
+    this.scene.add(this.aimReticle);
+
     if (mode === 'onslaught') {
-      this.powerupTimer = 3.0;
+      this.powerupTimer = 3.2;
       if (this.arenaDef.hasTnt && preset !== 'training') {
         this.spawnTntCrate();
       }
       this.startOnslaughtWave(1);
     } else if (mode === 'last_stand') {
-      this.powerupTimer = 2.2;
+      this.powerupTimer = 2.4;
       this.spawnTntCrate();
       this.lsSpawnRates = LAST_STAND_SPAWN_TABLE.map((s) => ({ ...s }));
       this.lsBotInterval = 2.8;
       this.lsBotTimer = 0.8;
       this.callbacks.onBanner(t('lastStandBanner'), t('lastStandSub'), 2600);
       sound.playWaveHorn(false);
-      // Spawn initial pair like thelaststand.py
       this.spawnLastStandBot();
       this.spawnLastStandBot();
     } else if (mode === 'meteor_shower') {
@@ -390,17 +509,31 @@ export class BombSquadEngine {
       this.meteorDecTimer = 2.5;
       this.callbacks.onBanner(t('meteorBanner'), t('meteorSub'), 2400);
       sound.playWaveHorn(false);
+    } else if (mode === 'king_of_the_hill') {
+      this.powerupTimer = 3.8;
+      this.kothHoldRemaining = 30;
+      this.kothTickAccum = 0;
+      this.kothSpawnTimer = 1.0;
+      this.kothFlag = createKothFlag();
+      this.kothFlag.group.position.set(0, 0, -0.5);
+      this.scene.add(this.kothFlag.group);
+      this.spawnTntCrate();
+      this.callbacks.onBanner(t('kothBanner'), t('kothSub'), 2600);
+      sound.playWaveHorn(false);
+      this.queueBotWithPortal('BrawlerBot');
+      this.queueBotWithPortal('BomberBot');
     }
 
     this.emitHud();
   }
 
   public returnToMenu(): void {
-    this.clearEntities();
     this.inMenu = true;
     this.paused = false;
     this.matchEnded = false;
     this.timeScale = 1.0;
+    sound.setMusicMood('menu');
+    this.startMenuAttractBattle();
   }
 
   public setPaused(p: boolean): void {
@@ -473,6 +606,7 @@ export class BombSquadEngine {
 
   private spawnFighter(opts: {
     isPlayer: boolean;
+    isMenuDemo?: boolean;
     color: number;
     highlight: number;
     style: CharacterDef['style'];
@@ -488,6 +622,7 @@ export class BombSquadEngine {
     const entity: FighterEntity = {
       id: this.nextEntityId++,
       isPlayer: opts.isPlayer,
+      isMenuDemo: opts.isMenuDemo,
       archetype: arch,
       rig,
       pos: opts.pos.clone(),
@@ -504,6 +639,7 @@ export class BombSquadEngine {
       curseTimer: arch?.startCursed ? 5.0 : null,
       punchCooldown: 0,
       punchAnim: 0,
+      spinPunch: false,
       boxingGlovesTimer: arch?.boxingGloves ? 9999 : 0,
       bombType: arch?.bombType ?? 'normal',
       bombTypeTimer: 0,
@@ -514,11 +650,13 @@ export class BombSquadEngine {
       heldFighter: null,
       carriedBy: null,
       walkPhase: Math.random() * Math.PI * 2,
-      aiThinkTimer: 0.25 + Math.random() * 0.4,
-      aiThrowTimer: 1.4 + Math.random() * 1.4,
+      aiThrowTimer: 2.0 + Math.random() * 1.6,
+      aiWindupTimer: 0,
+      aiPunchRollTimer: 0.35 + Math.random() * 0.35,
       pointsMult: arch?.pointsMult ?? 1,
-      lastHitByPlayer: false,
-      invincibleTimer: opts.isPlayer ? 1.5 : 0.4,
+      invincibleTimer: opts.isPlayer ? 2.0 : 0.35,
+      stunImmuneTimer: 0,
+      ragdollSpin: 0,
     };
 
     rig.shieldMesh.visible = entity.shield > 0;
@@ -529,41 +667,83 @@ export class BombSquadEngine {
     return entity;
   }
 
+  /** Authentic BombSquad Spawner (spawner.py): pulsing red portal for 1.0s, then drops bot in! */
+  private queueBotWithPortal(archetypeId: BotArchetypeId): void {
+    const angle = Math.random() * Math.PI * 2;
+    const rx = this.arenaDef.radiusX * 0.74;
+    const rz = this.arenaDef.radiusZ * 0.72;
+    let sx = Math.cos(angle) * rx;
+    let sz = Math.sin(angle) * rz;
+
+    if (this.player) {
+      const d = Math.hypot(sx - this.player.pos.x, sz - this.player.pos.z);
+      if (d < 4.5) {
+        sx = -this.player.pos.x * 0.7;
+        sz = -this.player.pos.z * 0.7;
+      }
+    }
+
+    const portalMesh = createSpawnerPortal();
+    const pos = new THREE.Vector3(sx, 0, sz);
+    portalMesh.position.copy(pos);
+    this.scene.add(portalMesh);
+    if (!this.inMenu) sound.playSpawnSwipe();
+
+    this.spawners.push({
+      type: archetypeId,
+      pos,
+      mesh: portalMesh,
+      timer: 0,
+      duration: 1.0,
+    });
+  }
+
+  private finalizePortalSpawn(sp: SpawnerBeacon): void {
+    const arch = BOT_ARCHETYPES[sp.type];
+    const bot = this.spawnFighter({
+      isPlayer: false,
+      color: arch.color,
+      highlight: arch.highlight,
+      style: arch.style,
+      pos: new THREE.Vector3(sp.pos.x, 1.4, sp.pos.z),
+      hp: arch.hp,
+      archetype: arch,
+    });
+    bot.vel.y = 3.2;
+    this.bots.push(bot);
+    this.spawnCubeDebris(sp.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xff4d6d, 6);
+  }
+
   // ===== PLAYER ACTIONS =====
 
   private onBombPress(): void {
     const p = this.player;
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0) return;
-    if (this.mode === 'meteor_shower') return; // meteorshower.py: bombs/punch disabled!
+    if (this.mode === 'meteor_shower') return;
 
-    // If holding a fighter, throw them first
     if (p.heldFighter) {
       this.throwHeldFighter(p);
       return;
     }
-
-    // If already holding a bomb (tap-to-pull, tap-to-throw), throw it now!
     if (p.heldBomb) {
       this.throwHeldBomb(p);
       this.bombPressed = false;
       return;
     }
 
-    // Place land mine if player has mines
     if (p.landMineCount > 0) {
       p.landMineCount--;
-      const mine = this.spawnBomb({
+      this.spawnBomb({
         type: 'land_mine',
         owner: p,
         pos: p.pos.clone().add(new THREE.Vector3(0, 0.35, 0)),
         vel: new THREE.Vector3(Math.sin(p.facingAngle) * 2.5, 2.2, Math.cos(p.facingAngle) * 2.5),
       });
       sound.playThrow();
-      if (mine) this.emitHud();
+      this.emitHud();
       return;
     }
 
-    // Check active player bomb count limit (1 normally, 3 with triple_bombs!)
     const activeOwned = this.bombs.filter(
       (b) => !b.exploded && b.ownerId === p.id && b.type !== 'land_mine' && b.type !== 'tnt',
     ).length;
@@ -575,23 +755,21 @@ export class BombSquadEngine {
     const bomb = this.spawnBomb({
       type: p.bombType,
       owner: p,
-      pos: p.pos.clone().add(new THREE.Vector3(0, 1.55, 0)),
+      pos: p.pos.clone().add(new THREE.Vector3(0, 1.88, 0)),
       vel: new THREE.Vector3(),
     });
-    if (bomb) {
-      bomb.heldBy = p;
-      p.heldBomb = bomb;
-      this.bombPressed = true;
-      this.bombHoldStart = performance.now();
-    }
+    bomb.heldBy = p;
+    p.heldBomb = bomb;
+    this.bombPressed = true;
+    this.bombHoldStart = performance.now();
   }
 
   private onBombRelease(): void {
     const p = this.player;
     if (!p || !this.bombPressed) return;
     this.bombPressed = false;
-    // If player held the button > 170ms (cooking the bomb!), release throws it immediately!
-    if (p.heldBomb && performance.now() - this.bombHoldStart > 170) {
+    // Intentional hold-to-cook (>320ms) throws on release; quick tap keeps bomb ready for second tap!
+    if (p.heldBomb && performance.now() - this.bombHoldStart > 320) {
       this.throwHeldBomb(p);
     }
   }
@@ -602,14 +780,42 @@ export class BombSquadEngine {
     f.heldBomb = null;
     bomb.heldBy = null;
 
-    const dirX = Math.sin(f.facingAngle);
-    const dirZ = Math.cos(f.facingAngle);
-    const moveBoost = Math.hypot(f.vel.x, f.vel.z);
-    const power = 9.5 + moveBoost * 0.85;
+    // Gentle player aim-assist toward nearest enemy within a 34° forward cone
+    let throwAngle = f.facingAngle;
+    let power = 9.2 + Math.hypot(f.vel.x, f.vel.z) * 0.75;
+    if (f.isPlayer) {
+      const fx = Math.sin(f.facingAngle);
+      const fz = Math.cos(f.facingAngle);
+      let bestScore = Infinity;
+      let targetBot: FighterEntity | null = null;
+      for (const b of this.bots) {
+        if (!b.alive || b.carriedBy) continue;
+        const dx = b.pos.x - f.pos.x;
+        const dz = b.pos.z - f.pos.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 1.5 || dist > 12.5) continue;
+        const dot = (dx * fx + dz * fz) / dist;
+        if (dot > 0.82 && dist < bestScore) {
+          bestScore = dist;
+          targetBot = b;
+        }
+      }
+      if (targetBot) {
+        const dx = targetBot.pos.x - f.pos.x;
+        const dz = targetBot.pos.z - f.pos.z;
+        const dist = Math.hypot(dx, dz);
+        throwAngle = Math.atan2(dx, dz);
+        f.facingAngle = throwAngle;
+        power = Math.min(13.5, Math.max(6.2, dist * 1.42));
+      }
+    }
 
-    bomb.pos.set(f.pos.x + dirX * 0.65, f.pos.y + 1.35, f.pos.z + dirZ * 0.65);
-    bomb.vel.set(dirX * power + f.vel.x * 0.35, 5.8 + moveBoost * 0.25, dirZ * power + f.vel.z * 0.35);
-    sound.playThrow();
+    const dirX = Math.sin(throwAngle);
+    const dirZ = Math.cos(throwAngle);
+
+    bomb.pos.set(f.pos.x + dirX * 0.72, f.pos.y + 1.4, f.pos.z + dirZ * 0.72);
+    bomb.vel.set(dirX * power + f.vel.x * 0.25, 5.8 + Math.hypot(f.vel.x, f.vel.z) * 0.2, dirZ * power + f.vel.z * 0.25);
+    if (!this.inMenu) sound.playThrow();
   }
 
   private onPunchPress(): void {
@@ -621,18 +827,36 @@ export class BombSquadEngine {
 
   private executePunch(attacker: FighterEntity): void {
     const hasGloves = attacker.boxingGlovesTimer > 0;
-    attacker.punchCooldown = hasGloves ? 0.32 : 0.48;
-    attacker.punchAnim = 0.24;
+    const speed = Math.hypot(attacker.vel.x, attacker.vel.z);
+    const isSpinPunch = speed > 5.8;
+
+    // Fair cooldown: player punches fast & snappy; bots have fair telegraph cooldown (no infinite stun-lock!)
+    attacker.punchCooldown = attacker.isPlayer
+      ? hasGloves
+        ? 0.28
+        : 0.42
+      : hasGloves
+        ? 0.95
+        : 1.25;
+    attacker.punchAnim = 0.26;
+    attacker.spinPunch = isSpinPunch;
 
     const dirX = Math.sin(attacker.facingAngle);
     const dirZ = Math.cos(attacker.facingAngle);
-    attacker.vel.x += dirX * 3.4;
-    attacker.vel.z += dirZ * 3.4;
-    sound.playPunch(hasGloves);
+    attacker.vel.x += dirX * (isSpinPunch ? 4.8 : 3.4);
+    attacker.vel.z += dirZ * (isSpinPunch ? 4.8 : 3.4);
+    if (!this.inMenu) sound.playPunch(hasGloves || isSpinPunch);
 
-    const targets = attacker.isPlayer ? this.bots : this.player ? [this.player] : [];
-    const speedBonus = Math.min(1.8, 1 + Math.hypot(attacker.vel.x, attacker.vel.z) * 0.12);
-    const reach = hasGloves ? 2.15 : 1.75;
+    const targets = attacker.isMenuDemo
+      ? this.bots.filter((b) => b.id !== attacker.id)
+      : attacker.isPlayer
+        ? this.bots
+        : this.player
+          ? [this.player]
+          : [];
+
+    const speedBonus = Math.min(1.9, 1 + speed * 0.13);
+    const reach = attacker.isPlayer ? (hasGloves ? 2.45 : 2.1) : hasGloves ? 1.95 : 1.7;
 
     for (const target of targets) {
       if (!target.alive || target.carriedBy) continue;
@@ -641,42 +865,55 @@ export class BombSquadEngine {
       const dist = Math.hypot(dx, dz);
       if (dist > reach) continue;
 
-      // Facing cone check
       const dot = (dx * dirX + dz * dirZ) / Math.max(0.01, dist);
-      if (dot < 0.2) continue;
+      if (!isSpinPunch && dot < (attacker.isPlayer ? 0.05 : 0.3)) continue;
 
-      const baseDmg = hasGloves ? 40 : 22;
-      const frozenBonus = target.freezeTimer > 0 ? 2.1 : 1.0;
-      const knock = (hasGloves ? 15.5 : 10.5) * speedBonus;
+      // Fair punch damage: player punches hit hard; bot punches don't insta-delete or stun-lock player
+      const baseDmg = attacker.isPlayer ? (hasGloves ? 46 : 28) : hasGloves ? 22 : 14;
+      const frozenBonus = target.freezeTimer > 0 ? 2.2 : 1.0;
+      const knock = attacker.isPlayer
+        ? (hasGloves ? 16.0 : 11.5) * speedBonus
+        : (hasGloves ? 9.5 : 7.0);
       const nx = dx / Math.max(0.01, dist);
       const nz = dz / Math.max(0.01, dist);
 
       this.damageFighter(
         target,
-        baseDmg * speedBonus * frozenBonus,
-        new THREE.Vector3(nx * knock, 6.2, nz * knock),
+        baseDmg * (attacker.isPlayer ? speedBonus : 1) * frozenBonus,
+        new THREE.Vector3(nx * knock, attacker.isPlayer ? 6.8 : 4.2, nz * knock),
         attacker.isPlayer,
         true,
       );
-      target.stunTimer = Math.max(target.stunTimer, hasGloves ? 1.15 : 0.65);
+      if (target.isPlayer) {
+        if (target.stunImmuneTimer <= 0) {
+          target.stunTimer = Math.max(target.stunTimer, 0.32);
+          target.stunImmuneTimer = 1.4;
+        }
+      } else {
+        target.stunTimer = Math.max(target.stunTimer, hasGloves || isSpinPunch ? 1.35 : 0.8);
+        target.ragdollSpin = (Math.random() > 0.5 ? 1 : -1) * 11;
+      }
+
+      if (isSpinPunch && attacker.isPlayer) {
+        this.hitStopTimer = 0.032;
+        this.spawnPopupAt(target.pos, t('spinPunchPop'), '#ffd166');
+      }
       if (target.freezeTimer > 0) {
         target.freezeTimer = 0;
         target.rig.iceMesh.visible = false;
-        this.spawnBurstParticles(target.pos, 0x7dd3fc, 14);
+        this.spawnCubeDebris(target.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0x7dd3fc, 14);
+        if (attacker.isPlayer) this.spawnPopupAt(target.pos, t('shatterPop'), '#38bdf8');
       }
-      this.spawnBurstParticles(target.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xfde047, 7);
+      this.spawnCubeDebris(target.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0xfde047, 7);
     }
 
-    // Can also punch bombs away!
+    // Punch bombs away!
     for (const b of this.bombs) {
       if (b.exploded || b.heldBy || b.stuckTo) continue;
       const dx = b.pos.x - attacker.pos.x;
       const dz = b.pos.z - attacker.pos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 1.9) {
-        b.vel.x = dirX * 14;
-        b.vel.y = 5.5;
-        b.vel.z = dirZ * 14;
+      if (Math.hypot(dx, dz) < 1.95) {
+        b.vel.set(dirX * 14.5, 5.8, dirZ * 14.5);
         b.fromPlayer = attacker.isPlayer;
         b.ownerId = attacker.id;
       }
@@ -686,7 +923,7 @@ export class BombSquadEngine {
   private onJumpPress(): void {
     const p = this.player;
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0 || !p.onGround) return;
-    p.vel.y = 10.2;
+    p.vel.y = 10.4;
     p.onGround = false;
     sound.playJump();
   }
@@ -696,7 +933,6 @@ export class BombSquadEngine {
     if (!p || !p.alive || p.stunTimer > 0 || p.freezeTimer > 0) return;
     if (this.mode === 'meteor_shower') return;
 
-    // Throw held bomb or fighter
     if (p.heldBomb) {
       this.throwHeldBomb(p);
       return;
@@ -706,9 +942,8 @@ export class BombSquadEngine {
       return;
     }
 
-    // Try grabbing a nearby loose bomb or TNT crate first
     let nearestBomb: BombEntity | null = null;
-    let bestBDist = 2.0;
+    let bestBDist = 2.1;
     for (const b of this.bombs) {
       if (b.exploded || b.heldBy || b.stuckTo || b.type === 'land_mine') continue;
       const d = b.pos.distanceTo(p.pos);
@@ -726,9 +961,8 @@ export class BombSquadEngine {
       return;
     }
 
-    // Try grabbing a nearby bot (especially stunned/frozen!)
     let nearestBot: FighterEntity | null = null;
-    let bestFDist = 2.05;
+    let bestFDist = 2.15;
     for (const bot of this.bots) {
       if (!bot.alive || bot.carriedBy) continue;
       const d = bot.pos.distanceTo(p.pos);
@@ -753,25 +987,37 @@ export class BombSquadEngine {
     const dirX = Math.sin(carrier.facingAngle);
     const dirZ = Math.cos(carrier.facingAngle);
     const boost = Math.hypot(carrier.vel.x, carrier.vel.z);
-    target.pos.set(carrier.pos.x + dirX * 0.8, carrier.pos.y + 1.4, carrier.pos.z + dirZ * 0.8);
-    target.vel.set(dirX * (13 + boost), 7.8, dirZ * (13 + boost));
-    target.stunTimer = 1.25;
-    target.lastHitByPlayer = carrier.isPlayer;
+    target.pos.set(carrier.pos.x + dirX * 0.85, carrier.pos.y + 1.45, carrier.pos.z + dirZ * 0.85);
+    target.vel.set(dirX * (13.5 + boost), 8.2, dirZ * (13.5 + boost));
+    target.stunTimer = 1.3;
+    target.ragdollSpin = 12;
     sound.playThrow();
   }
 
-  // ===== BOMBS & EXPLOSIONS (bomb.py) =====
+  // ===== BOMBS & VOLUMETRIC EXPLOSIONS (bomb.py) =====
 
   private spawnBomb(opts: {
     type: BombType;
     owner: FighterEntity | null;
     pos: THREE.Vector3;
     vel: THREE.Vector3;
+    showTargetRing?: boolean;
   }): BombEntity {
     const spec = BOMB_SPECS[opts.type];
     const mesh = createBombMesh(opts.type);
     mesh.position.copy(opts.pos);
     this.scene.add(mesh);
+
+    let targetRing: THREE.Mesh | undefined;
+    if (opts.showTargetRing) {
+      targetRing = new THREE.Mesh(
+        sharedVfxGeo.targetRing,
+        new THREE.MeshBasicMaterial({ color: 0xff2d55, transparent: true, opacity: 0.6, side: THREE.DoubleSide }),
+      );
+      targetRing.rotation.x = -Math.PI / 2;
+      targetRing.position.set(opts.pos.x, 0.04, opts.pos.z);
+      this.scene.add(targetRing);
+    }
 
     const bomb: BombEntity = {
       id: this.nextEntityId++,
@@ -783,12 +1029,13 @@ export class BombSquadEngine {
       vel: opts.vel.clone(),
       age: 0,
       fuseLeft: spec.fuseTime,
+      initialFuse: spec.fuseTime ?? 3.0,
       armed: opts.type !== 'impact' && opts.type !== 'land_mine',
       exploded: false,
       stuckTo: null,
       stuckOffset: new THREE.Vector3(),
       heldBy: null,
-      warnBeeped: false,
+      targetRing,
     };
     this.bombs.push(bomb);
     return bomb;
@@ -799,7 +1046,7 @@ export class BombSquadEngine {
     this.spawnBomb({
       type: 'tnt',
       owner: null,
-      pos: new THREE.Vector3(tx, 1.5, tz),
+      pos: new THREE.Vector3(tx, 1.4, tz),
       vel: new THREE.Vector3(),
     });
   }
@@ -812,37 +1059,64 @@ export class BombSquadEngine {
       bomb.heldBy.heldBomb = null;
       bomb.heldBy = null;
     }
+    if (bomb.targetRing) {
+      this.scene.remove(bomb.targetRing);
+    }
 
     const spec = BOMB_SPECS[bomb.type];
     const pos = bomb.pos.clone();
     this.scene.remove(bomb.mesh);
 
-    // Sound + authentic camerashake (bomb.py: 5.0 for TNT, 1.0 for normal)
+    if (!this.inMenu) {
+      if (bomb.type === 'tnt') {
+        sound.playExplosion('tnt');
+        this.cameraShake = Math.max(this.cameraShake, 1.5);
+        this.hitStopTimer = 0.04;
+        this.spawnPopupAt(pos, t('tntPop'), '#ffb830');
+      } else if (bomb.type === 'ice') {
+        sound.playExplosion('ice');
+        this.cameraShake = Math.max(this.cameraShake, 0.45);
+      } else if (bomb.type === 'land_mine') {
+        sound.playExplosion('mine');
+        this.cameraShake = Math.max(this.cameraShake, 0.9);
+      } else {
+        sound.playExplosion('normal');
+        this.cameraShake = Math.max(this.cameraShake, 0.58);
+      }
+    }
+
     if (bomb.type === 'tnt') {
-      sound.playExplosion('tnt');
-      this.cameraShake = Math.max(this.cameraShake, 1.35);
-      this.tntRespawnTimer = 10.0; // thelaststand.py: respawn_time = 10.0
-      this.spawnPopupAt(pos, t('tntPop'), '#ffb830');
-    } else if (bomb.type === 'ice') {
-      sound.playExplosion('ice');
-      this.cameraShake = Math.max(this.cameraShake, 0.45);
-    } else if (bomb.type === 'land_mine') {
-      sound.playExplosion('mine');
-      this.cameraShake = Math.max(this.cameraShake, 0.85);
-    } else {
-      sound.playExplosion('normal');
-      this.cameraShake = Math.max(this.cameraShake, 0.55);
+      this.tntRespawnTimer = 10.0;
     }
 
-    // Visual shockwave + particles + scorch mark
-    const blastColor = bomb.type === 'ice' ? 0x38bdf8 : bomb.type === 'tnt' ? 0xff4500 : 0xff8c00;
+    // Dynamic BombSquad Explosion PointLight (bomb.py intensity flash!)
+    const lightColor = bomb.type === 'ice' ? 0x7dd3fc : 0xff6b20;
+    const pLight = new THREE.PointLight(lightColor, bomb.type === 'tnt' ? 18 : 11, spec.blastRadius * 4.5);
+    pLight.position.copy(pos).add(new THREE.Vector3(0, 0.8, 0));
+    this.scene.add(pLight);
+    this.blastLights.push({
+      light: pLight,
+      age: 0,
+      maxAge: bomb.type === 'tnt' ? 0.6 : 0.35,
+      peakIntensity: bomb.type === 'tnt' ? 20 : 12,
+    });
+
+    // Volumetric Fireball Core + Billowing Smoke Puffs + 3D Spinning Cube Debris (matching Preview!)
+    const dense = this.quality === 'high' ? 1 : this.quality === 'medium' ? 0.7 : 0.45;
+    const blastColor = bomb.type === 'ice' ? 0x38bdf8 : bomb.type === 'tnt' ? 0xff4500 : 0xff8c1a;
     this.spawnShockwave(pos, spec.blastRadius, blastColor);
-    this.spawnBurstParticles(pos, blastColor, bomb.type === 'tnt' ? 28 : 16);
+    this.spawnVolumetricFireball(pos, bomb.type, dense);
+    this.spawnCubeDebris(
+      pos,
+      bomb.type === 'tnt' ? 0xa16207 : bomb.type === 'ice' ? 0xbae6fd : 0x57483f,
+      Math.max(5, Math.round((bomb.type === 'tnt' ? 20 : 11) * dense)),
+    );
+
     if (this.isOnArena(pos.x, pos.z) && pos.y < 2.2) {
-      this.spawnScorch(pos.x, pos.z, spec.blastRadius * 0.52, bomb.type === 'ice');
+      this.spawnScorch(pos.x, pos.z, spec.blastRadius * 0.56, bomb.type === 'ice');
     }
 
-    // Apply blast impulse & damage to fighters
+    // Blast damage & ragdoll knockback
     const allFighters: FighterEntity[] = [...this.bots];
     if (this.player) allFighters.push(this.player);
 
@@ -850,37 +1124,54 @@ export class BombSquadEngine {
       if (!f.alive) continue;
       const diff = f.pos.clone().sub(pos);
       const dist = diff.length();
-      if (dist > spec.blastRadius + 0.65) continue;
+      if (dist > spec.blastRadius + 0.7) continue;
 
-      const falloff = Math.max(0.28, 1 - dist / (spec.blastRadius + 0.8));
-      const dir = dist > 0.05 ? diff.normalize() : new THREE.Vector3(Math.random() - 0.5, 0.5, Math.random() - 0.5).normalize();
-      const knockSpeed = (spec.magnitude / 2000) * 14.5 * falloff;
-      const impulse = new THREE.Vector3(dir.x * knockSpeed, Math.max(5.8, knockSpeed * 0.58), dir.z * knockSpeed);
+      const falloff = Math.max(0.28, 1 - dist / (spec.blastRadius + 0.85));
+      const dir =
+        dist > 0.05
+          ? diff.normalize()
+          : new THREE.Vector3(Math.random() - 0.5, 0.5, Math.random() - 0.5).normalize();
 
-      const dmg = spec.damage * falloff;
-      this.damageFighter(f, dmg, impulse, bomb.fromPlayer || bomb.type === 'tnt', false);
+      // Fair blast scaling: player takes reduced self-bomb damage/knockback & fair enemy blast knockback
+      const isSelfBomb = f.isPlayer && bomb.ownerId === f.id;
+      const dmgMult = isSelfBomb ? 0.35 : f.isPlayer ? 0.62 : 1.15;
+      const knockMult = isSelfBomb ? 0.42 : f.isPlayer ? 0.58 : 1.05;
+      const knockSpeed = (spec.magnitude / 2000) * 14.5 * falloff * knockMult;
+      const impulse = new THREE.Vector3(
+        dir.x * knockSpeed,
+        Math.max(f.isPlayer ? 3.8 : 6.0, knockSpeed * 0.55),
+        dir.z * knockSpeed,
+      );
 
-      if (bomb.type === 'ice' && f.alive && f.shield <= 0) {
-        f.freezeTimer = 4.2;
+      this.damageFighter(f, spec.damage * falloff * dmgMult, impulse, bomb.fromPlayer || bomb.type === 'tnt', false);
+
+      if (bomb.type === 'ice' && f.alive && f.shield <= 0 && !isSelfBomb) {
+        f.freezeTimer = f.isPlayer ? 2.2 : 4.2;
         f.rig.iceMesh.visible = true;
-        this.spawnPopupAt(f.pos, t('frozenPop'), '#7dd3fc');
+        if (!this.inMenu) this.spawnPopupAt(f.pos, t('frozenPop'), '#7dd3fc');
+      } else if (f.isPlayer) {
+        if (f.stunImmuneTimer <= 0 && !isSelfBomb) {
+          f.stunTimer = Math.max(f.stunTimer, 0.35 * falloff);
+          f.stunImmuneTimer = 1.4;
+        }
       } else {
-        f.stunTimer = Math.max(f.stunTimer, 0.65 * falloff);
+        f.stunTimer = Math.max(f.stunTimer, 0.8 * falloff);
+        f.ragdollSpin = (Math.random() > 0.5 ? 1 : -1) * 13 * falloff;
       }
     }
 
-    // Chain-reaction detonations on nearby bombs/TNT!
+    // Chain-reaction explosions!
     for (const other of this.bombs) {
       if (other.exploded || other.id === bomb.id) continue;
       const d = other.pos.distanceTo(pos);
-      if (d < spec.blastRadius + 0.7) {
-        if (other.type === 'tnt' || other.type === 'land_mine' || d < spec.blastRadius * 0.75) {
+      if (d < spec.blastRadius + 0.75) {
+        if (other.type === 'tnt' || other.type === 'land_mine' || d < spec.blastRadius * 0.78) {
           other.fromPlayer = other.fromPlayer || bomb.fromPlayer;
           other.fuseLeft = Math.min(other.fuseLeft ?? 0.08, 0.08);
         } else {
-          const push = other.pos.clone().sub(pos).normalize().multiplyScalar(11);
+          const push = other.pos.clone().sub(pos).normalize().multiplyScalar(11.5);
           other.vel.add(push);
-          other.vel.y += 5;
+          other.vel.y += 5.2;
         }
       }
     }
@@ -890,33 +1181,41 @@ export class BombSquadEngine {
     f: FighterEntity,
     amount: number,
     impulse: THREE.Vector3,
-    byPlayer: boolean,
+    _byPlayer: boolean,
     isPunch: boolean,
   ): void {
     if (!f.alive) return;
     if (f.invincibleTimer > 0 && f.isPlayer) return;
-
-    if (byPlayer && !f.isPlayer) {
-      f.lastHitByPlayer = true;
-    }
 
     f.vel.add(impulse);
     f.onGround = false;
 
     if (f.isPlayer) {
       this.waveHurtFlag = true;
+      // Grant brief post-hit invulnerability frames (0.65s) so overlapping hits can never one-shot combo the player!
+      f.invincibleTimer = 0.65;
     }
 
-    // Shield absorbs damage first (like BombSquad energy shield)
     if (f.shield > 0) {
       f.shield = Math.max(0, f.shield - amount * (isPunch ? 0.85 : 1.0));
       f.rig.shieldMesh.visible = f.shield > 0;
-      this.spawnBurstParticles(f.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0x60a5fa, 8);
+      this.spawnCubeDebris(f.pos.clone().add(new THREE.Vector3(0, 1, 0)), 0x60a5fa, 8);
       if (f.isPlayer) this.emitHud();
       return;
     }
 
     f.hp -= amount;
+    // Update overhead 3D HP bar on bots
+    if (!f.isPlayer && f.hp > 0 && f.hp < f.maxHp) {
+      const pct = Math.max(0.05, f.hp / f.maxHp);
+      f.rig.hpBarGroup.visible = true;
+      f.rig.hpBarFill.scale.x = pct;
+      f.rig.hpBarFill.position.x = -(1 - pct) * 0.5;
+      (f.rig.hpBarFill.material as THREE.MeshBasicMaterial).color.setHex(
+        pct > 0.5 ? 0x22c55e : pct > 0.25 ? 0xfacc15 : 0xef4444,
+      );
+    }
+
     if (f.hp <= 0) {
       this.killFighter(f, false);
     }
@@ -940,20 +1239,34 @@ export class BombSquadEngine {
       f.carriedBy = null;
     }
 
-    this.spawnBurstParticles(f.pos.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xff5b45, 18);
+    this.spawnCubeDebris(f.pos.clone().add(new THREE.Vector3(0, 0.9, 0)), 0xff5b45, 14);
     this.scene.remove(f.rig.root);
+
+    if (this.inMenu) return;
 
     if (f.isPlayer) {
       sound.playExplosion('mine');
       this.finishMatch(false);
     } else {
       this.kills++;
-      const pts = 100 * f.pointsMult + (fellOffCliff ? 50 : 0);
+      this.comboCount++;
+      this.comboTimer = 2.6;
+      const comboBonus = this.comboCount >= 3 ? 120 : this.comboCount === 2 ? 50 : 0;
+      const pts = 100 * f.pointsMult + (fellOffCliff ? 50 : 0) + comboBonus;
       this.score += pts;
+
+      const label =
+        this.comboCount >= 3
+          ? `${t('tripleKill')} +${pts}`
+          : this.comboCount === 2
+            ? `${t('doubleKill')} +${pts}`
+            : fellOffCliff
+              ? `${t('cliffKill')} +${pts}`
+              : `+${pts}`;
       this.spawnPopupAt(
         f.pos.clone().setY(Math.max(0.8, f.pos.y)),
-        fellOffCliff ? `${t('cliffKill')} +${pts}` : `+${pts}`,
-        fellOffCliff ? '#2ce4ff' : '#ffd166',
+        label,
+        this.comboCount >= 2 ? '#ff5b45' : fellOffCliff ? '#2ce4ff' : '#ffd166',
       );
       this.emitHud();
     }
@@ -962,8 +1275,12 @@ export class BombSquadEngine {
   // ===== POWERUPS (powerupbox.py) =====
 
   private nextPowerupType(): PowerupType {
-    // powerupbox.py: "If the last one was a curse, make this one a health to provide some hope."
     if (this.lastPowerupType === 'curse') {
+      this.lastPowerupType = 'health';
+      return 'health';
+    }
+    // Fair survival helper: if player HP is below 45%, strongly prioritize a Med Pack!
+    if (this.player && this.player.alive && this.player.hp < this.player.maxHp * 0.45 && Math.random() < 0.55) {
       this.lastPowerupType = 'health';
       return 'health';
     }
@@ -981,8 +1298,8 @@ export class BombSquadEngine {
   private spawnRandomPowerup(): void {
     if (this.powerups.length >= 4) return;
     const ptype = this.nextPowerupType();
-    const rx = this.arenaDef.radiusX * 0.65;
-    const rz = this.arenaDef.radiusZ * 0.65;
+    const rx = this.arenaDef.radiusX * 0.62;
+    const rz = this.arenaDef.radiusZ * 0.62;
     const x = (Math.random() * 2 - 1) * rx;
     const z = (Math.random() * 2 - 1) * rz;
 
@@ -1074,7 +1391,7 @@ export class BombSquadEngine {
     }
 
     list.forEach((type, idx) => {
-      this.pendingWaveSpawns.push({ type, delay: 0.4 + idx * 0.65 });
+      this.pendingWaveSpawns.push({ type, delay: 0.35 + idx * 0.65 });
     });
 
     const totalWaves = this.preset === 'endless' ? '∞' : ONSLAUGHT_WAVES[this.preset].length;
@@ -1106,39 +1423,8 @@ export class BombSquadEngine {
     return out;
   }
 
-  private spawnBot(archetypeId: BotArchetypeId): void {
-    const arch = BOT_ARCHETYPES[archetypeId];
-    const angle = Math.random() * Math.PI * 2;
-    const rx = this.arenaDef.radiusX * 0.78;
-    const rz = this.arenaDef.radiusZ * 0.75;
-    let sx = Math.cos(angle) * rx;
-    let sz = Math.sin(angle) * rz;
-
-    // Ensure bots don't spawn right on top of the player
-    if (this.player) {
-      const dx = sx - this.player.pos.x;
-      const dz = sz - this.player.pos.z;
-      if (Math.hypot(dx, dz) < 4.5) {
-        sx = -this.player.pos.x * 0.75;
-        sz = -this.player.pos.z * 0.75;
-      }
-    }
-
-    const bot = this.spawnFighter({
-      isPlayer: false,
-      color: arch.color,
-      highlight: arch.highlight,
-      style: arch.style,
-      pos: new THREE.Vector3(sx, 4.2, sz),
-      hp: arch.hp,
-      archetype: arch,
-    });
-    this.bots.push(bot);
-  }
-
   private spawnLastStandBot(): void {
-    if (this.bots.length >= 10) return;
-    // Escalate rates just like thelaststand.py
+    if (this.bots.length + this.spawners.length >= 10) return;
     let total = 0;
     for (const s of this.lsSpawnRates) {
       s.spawnrate += s.increase;
@@ -1154,7 +1440,7 @@ export class BombSquadEngine {
         break;
       }
     }
-    this.spawnBot(picked);
+    this.queueBotWithPortal(picked);
   }
 
   private dropMeteorCluster(): void {
@@ -1163,13 +1449,14 @@ export class BombSquadEngine {
       const x = (Math.random() * 2 - 1) * (this.arenaDef.radiusX - 1.2);
       const z = (Math.random() * 2 - 1) * (this.arenaDef.radiusZ - 0.8);
       const dropDir = x > 0 ? -1 : 1;
-      const vx = (-2 + Math.random() * 8) * dropDir;
-      const vy = -3.2 - Math.random() * 1.6;
+      const vx = (-1.5 + Math.random() * 6) * dropDir;
+      const vy = -3.6 - Math.random() * 1.6;
       const bomb = this.spawnBomb({
         type: Math.random() < 0.25 ? 'impact' : 'normal',
         owner: null,
-        pos: new THREE.Vector3(x, 12.5 + i * 1.4, z),
-        vel: new THREE.Vector3(vx, vy, (Math.random() - 0.5) * 2.5),
+        pos: new THREE.Vector3(x, 12.2 + i * 1.4, z),
+        vel: new THREE.Vector3(vx, vy, (Math.random() - 0.5) * 2.0),
+        showTargetRing: true,
       });
       if (bomb.fuseLeft !== null && bomb.type === 'normal') {
         bomb.fuseLeft = 2.6;
@@ -1191,7 +1478,12 @@ export class BombSquadEngine {
         mode: this.mode,
         preset: this.preset,
         score: finalScore,
-        wave: this.mode === 'meteor_shower' ? Math.floor(this.matchElapsed) : this.wave,
+        wave:
+          this.mode === 'meteor_shower'
+            ? Math.floor(this.matchElapsed)
+            : this.mode === 'king_of_the_hill'
+              ? 30 - this.kothHoldRemaining
+              : this.wave,
         kills: this.kills,
       });
     }, 900);
@@ -1207,25 +1499,69 @@ export class BombSquadEngine {
     this.lastTime = now;
 
     if (this.inMenu) {
-      this.menuOrbitAngle += rawDt * 0.22;
+      this.menuOrbitAngle += rawDt * 0.16;
       this.camera.position.set(
-        Math.sin(this.menuOrbitAngle) * 18,
-        13.5,
-        Math.cos(this.menuOrbitAngle) * 18,
+        Math.sin(this.menuOrbitAngle) * 17.5,
+        12.8,
+        Math.cos(this.menuOrbitAngle) * 17.5,
       );
-      this.camera.lookAt(0, 0.2, 0);
+      this.camera.lookAt(0, 0.5, 0);
+      this.stepMenuAttract(rawDt);
       this.renderer.render(this.scene, this.camera);
       return;
     }
 
     if (!this.paused) {
-      const dt = rawDt * this.timeScale;
-      this.stepSimulation(dt);
+      if (this.hitStopTimer > 0) {
+        this.hitStopTimer -= rawDt;
+      } else {
+        const dt = rawDt * this.timeScale;
+        this.stepSimulation(dt);
+      }
       this.updateCamera(rawDt);
     }
 
     this.renderer.render(this.scene, this.camera);
   };
+
+  private stepMenuAttract(dt: number): void {
+    // Keep live AI bots fighting on Doom Shroom behind the menu!
+    if (this.bots.length < 4) {
+      this.demoRespawnTimer -= dt;
+      if (this.demoRespawnTimer <= 0) {
+        const pool: BotArchetypeId[] = ['BomberBot', 'BrawlerBot', 'StickyBot', 'ChargerBot', 'TriggerBot'];
+        const pick = pool[Math.floor(Math.random() * pool.length)];
+        const arch = BOT_ARCHETYPES[pick];
+        const a = Math.random() * Math.PI * 2;
+        this.bots.push(
+          this.spawnFighter({
+            isPlayer: false,
+            isMenuDemo: true,
+            color: arch.color,
+            highlight: arch.highlight,
+            style: arch.style,
+            pos: new THREE.Vector3(Math.cos(a) * 5.8, 3.0, Math.sin(a) * 4.5),
+            hp: arch.hp,
+            archetype: arch,
+          }),
+        );
+        this.demoRespawnTimer = 1.6;
+      }
+    }
+    if (this.tntRespawnTimer > 0) {
+      this.tntRespawnTimer -= dt;
+      if (this.tntRespawnTimer <= 0) this.spawnTntCrate();
+    }
+    for (const bot of this.bots) {
+      if (!bot.alive) continue;
+      this.stepBotAI(bot, dt);
+      this.stepFighterPhysics(bot, dt);
+    }
+    this.bots = this.bots.filter((b) => b.alive);
+    this.stepBombs(dt);
+    this.stepPowerups(dt);
+    this.stepVfx(dt);
+  }
 
   private stepSimulation(dt: number): void {
     if (!this.matchEnded) {
@@ -1233,27 +1569,26 @@ export class BombSquadEngine {
       if (this.mode === 'meteor_shower') {
         this.score = Math.floor(this.matchElapsed * 100);
       }
-    }
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) this.comboCount = 0;
+      }
 
-    // Mode spawners
-    if (!this.matchEnded) {
       if (this.mode === 'onslaught') {
         this.stepOnslaught(dt);
       } else if (this.mode === 'last_stand') {
         this.stepLastStand(dt);
       } else if (this.mode === 'meteor_shower') {
         this.stepMeteorShower(dt);
+      } else if (this.mode === 'king_of_the_hill') {
+        this.stepKingOfTheHill(dt);
       }
 
-      // TNT respawn
       if (this.tntRespawnTimer > 0) {
         this.tntRespawnTimer -= dt;
-        if (this.tntRespawnTimer <= 0) {
-          this.spawnTntCrate();
-        }
+        if (this.tntRespawnTimer <= 0) this.spawnTntCrate();
       }
 
-      // Powerup drops (onslaught & last_stand)
       if (this.mode !== 'meteor_shower') {
         this.powerupTimer -= dt;
         if (this.powerupTimer <= 0) {
@@ -1263,7 +1598,23 @@ export class BombSquadEngine {
       }
     }
 
-    // Player & Bots update
+    // Step Spawner Portals (spawner.py)
+    for (let i = this.spawners.length - 1; i >= 0; i--) {
+      const sp = this.spawners[i];
+      sp.timer += dt;
+      const ring = sp.mesh.getObjectByName('ring');
+      const beam = sp.mesh.getObjectByName('beam');
+      const pulse = 0.85 + Math.sin(sp.timer * 24) * 0.2;
+      if (ring) ring.scale.setScalar(pulse);
+      if (beam) beam.scale.set(pulse, 1, pulse);
+
+      if (sp.timer >= sp.duration) {
+        this.scene.remove(sp.mesh);
+        this.finalizePortalSpawn(sp);
+        this.spawners.splice(i, 1);
+      }
+    }
+
     if (this.player && this.player.alive) {
       this.stepPlayerInput(this.player, dt);
       this.stepFighterPhysics(this.player, dt);
@@ -1275,12 +1626,10 @@ export class BombSquadEngine {
     }
     this.bots = this.bots.filter((b) => b.alive);
 
-    // Bombs, Powerups, VFX
     this.stepBombs(dt);
     this.stepPowerups(dt);
     this.stepVfx(dt);
 
-    // Periodic HUD refresh
     this.hudSyncAccum += dt;
     if (this.hudSyncAccum >= 0.1) {
       this.hudSyncAccum = 0;
@@ -1289,19 +1638,22 @@ export class BombSquadEngine {
   }
 
   private stepOnslaught(dt: number): void {
-    // Spawn pending wave bots
     for (let i = this.pendingWaveSpawns.length - 1; i >= 0; i--) {
       this.pendingWaveSpawns[i].delay -= dt;
       if (this.pendingWaveSpawns[i].delay <= 0) {
-        this.spawnBot(this.pendingWaveSpawns[i].type);
+        this.queueBotWithPortal(this.pendingWaveSpawns[i].type);
         this.pendingWaveSpawns.splice(i, 1);
       }
     }
 
-    // Wave clear detection
-    if (this.pendingWaveSpawns.length === 0 && this.bots.length === 0) {
+    if (this.pendingWaveSpawns.length === 0 && this.spawners.length === 0 && this.bots.length === 0) {
       if (this.waveDelayTimer <= 0) {
         this.waveDelayTimer = 2.0;
+        // Restore +40 HP on wave clear so multi-wave Onslaught stays fair and rewarding!
+        if (this.player?.alive) {
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + 40);
+          this.emitHud();
+        }
         if (!this.waveHurtFlag && this.player?.alive) {
           this.score += 200;
           this.callbacks.onBanner(t('waveCleared'), t('flawlessBonus'), 1700);
@@ -1341,6 +1693,60 @@ export class BombSquadEngine {
     }
   }
 
+  /** King of the Hill (kingofthehill.py): Hold the central flag zone for 30s! */
+  private stepKingOfTheHill(dt: number): void {
+    if (!this.kothFlag || !this.player || !this.player.alive) return;
+
+    // Wave flag gently in the alpine breeze
+    this.kothFlag.cloth.rotation.y = Math.sin(this.matchElapsed * 5.2) * 0.22;
+
+    // Continuous challenger spawns
+    this.kothSpawnTimer -= dt;
+    if (this.kothSpawnTimer <= 0 && this.bots.length + this.spawners.length < 5) {
+      const pool: BotArchetypeId[] =
+        this.kothHoldRemaining > 20
+          ? ['BrawlerBot', 'BomberBot']
+          : this.kothHoldRemaining > 10
+            ? ['ChargerBot', 'BrawlerBotPro', 'TriggerBot', 'StickyBot']
+            : ['ChargerBotProShielded', 'BomberBotPro', 'StickyBot', 'ExplodeyBot'];
+      this.queueBotWithPortal(pool[Math.floor(Math.random() * pool.length)]);
+      this.kothSpawnTimer = 3.2;
+    }
+
+    const flagPos = this.kothFlag.group.position;
+    const playerIn = Math.hypot(this.player.pos.x - flagPos.x, this.player.pos.z - flagPos.z) < 2.75;
+    const botIn = this.bots.some(
+      (b) => b.alive && Math.hypot(b.pos.x - flagPos.x, b.pos.z - flagPos.z) < 2.75,
+    );
+
+    const clothMat = this.kothFlag.cloth.material as THREE.MeshStandardMaterial;
+    const ringMat = this.kothFlag.zoneRing.material as THREE.MeshBasicMaterial;
+
+    if (playerIn && !botIn) {
+      clothMat.color.setHex(0x2ce4ff);
+      ringMat.color.setHex(0x2ce4ff);
+      this.kothTickAccum += dt;
+      if (this.kothTickAccum >= 1.0) {
+        this.kothTickAccum -= 1.0;
+        this.kothHoldRemaining = Math.max(0, this.kothHoldRemaining - 1);
+        this.score += 65;
+        sound.playBeep(this.kothHoldRemaining <= 5);
+        this.spawnPopupAt(flagPos, `🚩 ${this.kothHoldRemaining}s`, '#2ce4ff');
+        if (this.kothHoldRemaining <= 0) {
+          this.score += 500;
+          sound.playWaveHorn(true);
+          this.finishMatch(true);
+        }
+      }
+    } else if (playerIn && botIn) {
+      clothMat.color.setHex(0xfacc15);
+      ringMat.color.setHex(0xfacc15);
+    } else {
+      clothMat.color.setHex(0xffffff);
+      ringMat.color.setHex(0xffffff);
+    }
+  }
+
   private stepPlayerInput(p: FighterEntity, dt: number): void {
     if (p.stunTimer > 0 || p.freezeTimer > 0) return;
 
@@ -1354,12 +1760,13 @@ export class BombSquadEngine {
 
     const len = Math.hypot(mx, mz);
     const sprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint;
-    const baseSpeed = p.heldFighter ? 4.4 : sprinting ? 7.6 : 5.4;
+    const baseSpeed = p.heldFighter ? 5.0 : sprinting ? 8.2 : 6.0;
 
     if (len > 0.08) {
       const nx = mx / Math.max(1, len);
       const nz = mz / Math.max(1, len);
-      const accel = p.onGround ? 30 : 12;
+      // Responsive air control so players can recover from ledges fairly!
+      const accel = p.onGround ? 32 : 19;
       p.vel.x += (nx * baseSpeed - p.vel.x) * Math.min(1, accel * dt);
       p.vel.z += (nz * baseSpeed - p.vel.z) * Math.min(1, accel * dt);
       p.facingAngle = Math.atan2(nx, nz);
@@ -1368,57 +1775,96 @@ export class BombSquadEngine {
       p.vel.x *= drag;
       p.vel.z *= drag;
     }
+
+    // Update bomb throw landing reticle when player is holding a bomb
+    if (this.aimReticle) {
+      if (p.heldBomb && !p.heldBomb.exploded) {
+        const dirX = Math.sin(p.facingAngle);
+        const dirZ = Math.cos(p.facingAngle);
+        const reachDist = 4.6 + Math.hypot(p.vel.x, p.vel.z) * 0.45;
+        this.aimReticle.position.set(p.pos.x + dirX * reachDist, 0.05, p.pos.z + dirZ * reachDist);
+        this.aimReticle.visible = true;
+      } else {
+        this.aimReticle.visible = false;
+      }
+    }
   }
 
   private stepBotAI(bot: FighterEntity, dt: number): void {
     const arch = bot.archetype;
-    if (!arch || !this.player || !this.player.alive) return;
-    if (bot.stunTimer > 0 || bot.freezeTimer > 0 || bot.carriedBy) return;
+    if (!arch || bot.stunTimer > 0 || bot.freezeTimer > 0 || bot.carriedBy) return;
 
-    const toPlayer = this.player.pos.clone().sub(bot.pos);
-    toPlayer.y = 0;
-    const dist = toPlayer.length();
-    const dir = dist > 0.01 ? toPlayer.normalize() : new THREE.Vector3(0, 0, 1);
+    // Pick target: in live menu demo, bots fight each other! Otherwise target player (or KOTH hill)
+    let targetPos: THREE.Vector3 | null = null;
+    if (bot.isMenuDemo) {
+      let bestDist = Infinity;
+      for (const other of this.bots) {
+        if (other.id === bot.id || !other.alive) continue;
+        const d = other.pos.distanceTo(bot.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          targetPos = other.pos;
+        }
+      }
+    } else if (this.player && this.player.alive) {
+      targetPos = this.player.pos;
+    }
+    if (!targetPos) return;
 
-    // Stay away from falling off arena edges voluntarily
+    const toTarget = targetPos.clone().sub(bot.pos);
+    toTarget.y = 0;
+    const dist = toTarget.length();
+    const dir = dist > 0.01 ? toTarget.normalize() : new THREE.Vector3(0, 0, 1);
+
     const edgeFactor = this.arenaEdgeRatio(bot.pos.x, bot.pos.z);
     const moveDir = dir.clone();
-    if (edgeFactor > 0.84) {
+    if (edgeFactor > 0.82) {
       const inward = new THREE.Vector3(-bot.pos.x, 0, -bot.pos.z).normalize();
-      moveDir.lerp(inward, 0.72).normalize();
+      moveDir.lerp(inward, 0.76).normalize();
     }
 
     bot.facingAngle = Math.atan2(moveDir.x, moveDir.z);
 
-    // Melee punch when close
-    if (dist < 1.85 && bot.punchCooldown <= 0 && Math.random() < arch.punchiness) {
-      this.executePunch(bot);
-    }
-
-    // Bomb throwing (for Bomber, Trigger, Sticky bots)
-    if (arch.throwiness > 0 && dist >= arch.throwDistMin * 0.55 && dist <= arch.throwDistMax + 1.5) {
-      bot.aiThrowTimer -= dt * arch.throwRate;
-      if (bot.aiThrowTimer <= 0) {
-        bot.aiThrowTimer = (1.7 + Math.random() * 1.4) / Math.max(0.5, arch.throwRate);
-        const throwDir = dir.clone();
-        const power = Math.min(12.5, Math.max(5.5, dist * 1.35));
-        this.spawnBomb({
-          type: arch.bombType,
-          owner: bot,
-          pos: bot.pos.clone().add(new THREE.Vector3(throwDir.x * 0.6, 1.35, throwDir.z * 0.6)),
-          vel: new THREE.Vector3(throwDir.x * power, 5.2, throwDir.z * power),
-        });
-        sound.playThrow();
+    // Fair periodic punch roll (every 0.45s, NOT every frame!) so bots never instant-frame stun-lock
+    if (dist < 1.8 && bot.punchCooldown <= 0) {
+      bot.aiPunchRollTimer -= dt;
+      if (bot.aiPunchRollTimer <= 0) {
+        bot.aiPunchRollTimer = 0.45;
+        if (Math.random() < arch.punchiness) {
+          this.executePunch(bot);
+        }
       }
     }
 
-    // Move toward player (unless in preferred throw range for bomber)
+    // Fair telegraphed bomb throw: bot pulls bomb overhead for 0.45s before throwing with slight natural scatter!
+    if (bot.heldBomb && bot.aiWindupTimer > 0) {
+      bot.aiWindupTimer -= dt;
+      if (bot.aiWindupTimer <= 0) {
+        const scatter = (Math.random() - 0.5) * 0.28;
+        bot.facingAngle = Math.atan2(dir.x, dir.z) + scatter;
+        this.throwHeldBomb(bot);
+      }
+    } else if (arch.throwiness > 0 && !bot.heldBomb && dist >= arch.throwDistMin * 0.55 && dist <= arch.throwDistMax + 1.5) {
+      bot.aiThrowTimer -= dt * arch.throwRate;
+      if (bot.aiThrowTimer <= 0) {
+        bot.aiThrowTimer = (2.4 + Math.random() * 1.6) / Math.max(0.5, arch.throwRate);
+        const bomb = this.spawnBomb({
+          type: arch.bombType,
+          owner: bot,
+          pos: bot.pos.clone().add(new THREE.Vector3(0, 1.9, 0)),
+          vel: new THREE.Vector3(),
+        });
+        bomb.heldBy = bot;
+        bot.heldBomb = bomb;
+        bot.aiWindupTimer = 0.45; // Visible overhead telegraph!
+      }
+    }
+
     const shouldAdvance = arch.throwiness === 0 || dist > arch.throwDistMin || arch.startCursed;
-    if (shouldAdvance && bot.onGround) {
-      const targetVx = moveDir.x * arch.speed;
-      const targetVz = moveDir.z * arch.speed;
-      bot.vel.x += (targetVx - bot.vel.x) * Math.min(1, 10 * dt);
-      bot.vel.z += (targetVz - bot.vel.z) * Math.min(1, 10 * dt);
+    const fairBotSpeed = arch.speed * (bot.isMenuDemo ? 1.0 : 0.86);
+    if (shouldAdvance && bot.onGround && bot.aiWindupTimer <= 0) {
+      bot.vel.x += (moveDir.x * fairBotSpeed - bot.vel.x) * Math.min(1, 9 * dt);
+      bot.vel.z += (moveDir.z * fairBotSpeed - bot.vel.z) * Math.min(1, 9 * dt);
     } else if (bot.onGround) {
       bot.vel.x *= Math.exp(-6 * dt);
       bot.vel.z *= Math.exp(-6 * dt);
@@ -1426,17 +1872,23 @@ export class BombSquadEngine {
   }
 
   private stepFighterPhysics(f: FighterEntity, dt: number): void {
-    // Timers
-    if (f.invincibleTimer > 0) f.invincibleTimer -= dt;
+    if (f.invincibleTimer > 0) {
+      f.invincibleTimer -= dt;
+      // Visible blink during post-hit i-frames on player!
+      if (f.isPlayer) {
+        f.rig.body.visible = f.invincibleTimer <= 0 || Math.floor(f.invincibleTimer * 18) % 2 === 0;
+      }
+    } else if (f.isPlayer) {
+      f.rig.body.visible = true;
+    }
+    if (f.stunImmuneTimer > 0) f.stunImmuneTimer -= dt;
     if (f.punchCooldown > 0) f.punchCooldown -= dt;
     if (f.punchAnim > 0) f.punchAnim -= dt;
     if (f.stunTimer > 0) f.stunTimer -= dt;
 
     if (f.freezeTimer > 0) {
       f.freezeTimer -= dt;
-      if (f.freezeTimer <= 0) {
-        f.rig.iceMesh.visible = false;
-      }
+      if (f.freezeTimer <= 0) f.rig.iceMesh.visible = false;
     }
 
     if (f.boxingGlovesTimer > 0 && f.isPlayer) {
@@ -1457,7 +1909,6 @@ export class BombSquadEngine {
       if (f.bombTypeTimer <= 0) f.bombType = 'normal';
     }
 
-    // Curse countdown (5s -> explodes like ExplodeyBot / curse powerup!)
     if (f.curseTimer !== null) {
       f.curseTimer -= dt;
       f.rig.curseRing.rotation.z += dt * 7;
@@ -1475,25 +1926,23 @@ export class BombSquadEngine {
       }
     }
 
-    // If carried by another fighter, ride overhead
     if (f.carriedBy && f.carriedBy.alive) {
-      f.pos.set(f.carriedBy.pos.x, f.carriedBy.pos.y + 1.85, f.carriedBy.pos.z);
+      f.pos.set(f.carriedBy.pos.x, f.carriedBy.pos.y + 1.9, f.carriedBy.pos.z);
       f.vel.set(0, 0, 0);
       f.rig.root.position.copy(f.pos);
       f.rig.root.rotation.y = f.carriedBy.facingAngle;
       return;
     }
 
-    // Gravity & motion
     f.vel.y -= GRAVITY * dt;
     f.pos.addScaledVector(f.vel, dt);
 
-    // Arena floor collision
     const onArena = this.isOnArena(f.pos.x, f.pos.z);
     if (onArena && f.pos.y <= FLOOR_Y && f.vel.y <= 0 && f.pos.y > -1.3) {
       f.pos.y = FLOOR_Y;
       f.vel.y = 0;
       f.onGround = true;
+      f.ragdollSpin *= 0.6;
       if (f.stunTimer > 0) {
         f.vel.x *= Math.exp(-5 * dt);
         f.vel.z *= Math.exp(-5 * dt);
@@ -1502,61 +1951,76 @@ export class BombSquadEngine {
       f.onGround = false;
     }
 
-    // Soft fighter-fighter separation
     const others = f.isPlayer ? this.bots : this.player ? [this.player, ...this.bots] : this.bots;
     for (const o of others) {
       if (o.id === f.id || !o.alive || o.carriedBy) continue;
       const dx = f.pos.x - o.pos.x;
       const dz = f.pos.z - o.pos.z;
       const d = Math.hypot(dx, dz);
-      if (d > 0.01 && d < 0.92 && Math.abs(f.pos.y - o.pos.y) < 1.2) {
-        const push = (0.92 - d) * 8 * dt;
+      if (d > 0.01 && d < 0.96 && Math.abs(f.pos.y - o.pos.y) < 1.2) {
+        const push = (0.96 - d) * 8 * dt;
         f.pos.x += (dx / d) * push;
         f.pos.z += (dz / d) * push;
       }
     }
 
-    // Cliff fall death
     if (f.pos.y < KILL_Y) {
       this.killFighter(f, true);
       return;
     }
 
-    // Animate character rig
+    // Articulated character animation + squash-stretch + dizzy stars + ragdoll tumble!
     f.rig.root.position.copy(f.pos);
     f.rig.root.rotation.y = f.facingAngle;
     f.rig.shadow.visible = onArena && f.pos.y >= -0.2;
-    f.rig.shadow.position.y = Math.max(0.03, FLOOR_Y - f.pos.y + 0.03);
+    f.rig.shadow.position.y = Math.max(0.025, FLOOR_Y - f.pos.y + 0.025);
+    if (f.rig.hpBarGroup.visible) {
+      f.rig.hpBarGroup.lookAt(this.camera.position);
+    }
 
     const speed = Math.hypot(f.vel.x, f.vel.z);
-    if (speed > 0.35 && f.onGround && f.freezeTimer <= 0) {
-      f.walkPhase += dt * (8 + speed * 1.4);
-      f.rig.leftLeg.position.z = Math.sin(f.walkPhase) * 0.18;
-      f.rig.rightLeg.position.z = -Math.sin(f.walkPhase) * 0.18;
-      f.rig.body.position.y = Math.abs(Math.sin(f.walkPhase)) * 0.09;
+    if (speed > 0.35 && f.onGround && f.freezeTimer <= 0 && f.stunTimer <= 0) {
+      f.walkPhase += dt * (8.5 + speed * 1.45);
+      const swing = Math.sin(f.walkPhase) * 0.65;
+      f.rig.leftLeg.rotation.x = swing;
+      f.rig.rightLeg.rotation.x = -swing;
+      f.rig.body.position.y = Math.abs(Math.sin(f.walkPhase)) * 0.11;
+      f.rig.body.rotation.x = Math.min(0.24, speed * 0.028); // Lean forward into run!
     } else {
-      f.rig.leftLeg.position.z = 0;
-      f.rig.rightLeg.position.z = 0;
+      f.rig.leftLeg.rotation.x = 0;
+      f.rig.rightLeg.rotation.x = 0;
       f.rig.body.position.y = 0;
+      f.rig.body.rotation.x = 0;
     }
 
-    if (f.punchAnim > 0) {
-      const swing = Math.sin((f.punchAnim / 0.24) * Math.PI);
-      f.rig.rightArm.position.z = 0.05 + swing * 0.55;
-      f.rig.rightGlove.position.z = 0.22 + swing * 0.55;
-    } else if (f.heldBomb || f.heldFighter) {
-      f.rig.leftArm.position.y = 1.28;
-      f.rig.rightArm.position.y = 1.28;
-      f.rig.rightArm.position.z = 0.15;
+    // Arms pose: overhead hold / spinning haymaker / punch / run swing
+    if (f.heldBomb || f.heldFighter) {
+      f.rig.leftArm.rotation.x = -Math.PI * 0.92;
+      f.rig.rightArm.rotation.x = -Math.PI * 0.92;
+    } else if (f.punchAnim > 0) {
+      const pFrac = f.punchAnim / 0.26;
+      f.rig.rightArm.rotation.x = -Math.PI * 0.55 * Math.sin(pFrac * Math.PI);
+      f.rig.leftArm.rotation.x = 0.4;
+      if (f.spinPunch) {
+        f.rig.body.rotation.y = (1 - pFrac) * Math.PI * 2;
+      }
     } else {
-      f.rig.leftArm.position.y = 0.8;
-      f.rig.rightArm.position.y = 0.8;
-      f.rig.rightArm.position.z = 0.05;
-      f.rig.rightGlove.position.z = 0.22;
+      f.rig.body.rotation.y = 0;
+      const armSwing = speed > 0.35 && f.onGround ? Math.sin(f.walkPhase) * 0.55 : 0;
+      f.rig.leftArm.rotation.x = -armSwing;
+      f.rig.rightArm.rotation.x = armSwing;
     }
 
-    // Stunned wobble
-    f.rig.body.rotation.z = f.stunTimer > 0 ? Math.sin(performance.now() * 0.03) * 0.35 : 0;
+    // Stunned dizzy stars & airborne ragdoll tumble!
+    f.rig.dizzyRing.visible = f.stunTimer > 0 && f.freezeTimer <= 0;
+    if (f.rig.dizzyRing.visible) {
+      f.rig.dizzyRing.rotation.y += dt * 6;
+    }
+    if (!f.onGround && Math.abs(f.ragdollSpin) > 0.5) {
+      f.rig.body.rotation.z += f.ragdollSpin * dt;
+    } else {
+      f.rig.body.rotation.z = f.stunTimer > 0 ? Math.sin(performance.now() * 0.025) * 0.28 : 0;
+    }
   }
 
   private stepBombs(dt: number): void {
@@ -1567,27 +2031,21 @@ export class BombSquadEngine {
       if (b.exploded) continue;
       b.age += dt;
 
-      // Arm impact / land_mine after 0.2s (exact bomb.py rule!)
       if (!b.armed && b.age >= 0.2 && !b.heldBy) {
         b.armed = true;
-        if (b.type === 'land_mine') sound.playBeep(true);
+        if (b.type === 'land_mine' && !this.inMenu) sound.playBeep(true);
       }
 
-      // Fuse countdown
       if (b.fuseLeft !== null) {
         b.fuseLeft -= dt;
-        if (b.fuseLeft <= 0.7 && !b.warnBeeped && b.type !== 'impact') {
-          b.warnBeeped = true;
-        }
         if (b.fuseLeft <= 0) {
           this.explodeBomb(b);
           continue;
         }
       }
 
-      // Position update
       if (b.heldBy && b.heldBy.alive) {
-        b.pos.set(b.heldBy.pos.x, b.heldBy.pos.y + 1.85, b.heldBy.pos.z);
+        b.pos.set(b.heldBy.pos.x, b.heldBy.pos.y + 1.92, b.heldBy.pos.z);
         b.vel.set(0, 0, 0);
       } else if (b.stuckTo && b.stuckTo.alive) {
         b.pos.copy(b.stuckTo.pos).add(b.stuckOffset);
@@ -1596,18 +2054,28 @@ export class BombSquadEngine {
         b.vel.y -= GRAVITY * dt;
         b.pos.addScaledVector(b.vel, dt);
 
+        if (b.targetRing) {
+          b.targetRing.position.set(b.pos.x, 0.04, b.pos.z);
+          const s = Math.max(0.4, 1.4 - b.pos.y * 0.06);
+          b.targetRing.scale.setScalar(s);
+        }
+
         const onArena = this.isOnArena(b.pos.x, b.pos.z);
-        const radius = b.type === 'tnt' ? 0.52 : b.type === 'land_mine' ? 0.14 : 0.38;
+        const radius = b.type === 'tnt' ? 0.54 : b.type === 'land_mine' ? 0.14 : 0.42;
 
         if (onArena && b.pos.y <= FLOOR_Y + radius && b.vel.y <= 0 && b.pos.y > -1.2) {
           b.pos.y = FLOOR_Y + radius;
+          if (b.targetRing) {
+            this.scene.remove(b.targetRing);
+            b.targetRing = undefined;
+          }
           if (b.type === 'impact' && b.armed) {
             this.explodeBomb(b);
             continue;
           }
           if (b.type === 'sticky') {
             b.vel.set(0, 0, 0);
-            sound.playSplat();
+            if (!this.inMenu) sound.playSplat();
           } else {
             b.vel.y = Math.abs(b.vel.y) > 2.2 ? -b.vel.y * 0.42 : 0;
             b.vel.x *= 0.84;
@@ -1615,19 +2083,18 @@ export class BombSquadEngine {
           }
         }
 
-        // Check fighter contact (impact / land_mine / sticky)
         if (!b.heldBy && b.age > 0.16) {
           for (const f of allFighters) {
             if (!f.alive || (f.id === b.ownerId && b.age < 0.45)) continue;
             const d = b.pos.distanceTo(f.pos.clone().add(new THREE.Vector3(0, 0.85, 0)));
-            if (d < 0.92) {
+            if (d < 0.94) {
               if ((b.type === 'impact' || b.type === 'land_mine') && b.armed) {
                 this.explodeBomb(b);
                 break;
               } else if (b.type === 'sticky' && !b.stuckTo) {
                 b.stuckTo = f;
-                b.stuckOffset.set(0, 1.05, 0.35);
-                sound.playSplat();
+                b.stuckOffset.set(0, 1.08, 0.36);
+                if (!this.inMenu) sound.playSplat();
                 break;
               }
             }
@@ -1639,6 +2106,7 @@ export class BombSquadEngine {
       if (b.pos.y < KILL_Y - 2) {
         b.exploded = true;
         this.scene.remove(b.mesh);
+        if (b.targetRing) this.scene.remove(b.targetRing);
         continue;
       }
 
@@ -1648,11 +2116,21 @@ export class BombSquadEngine {
         b.mesh.rotation.z -= b.vel.x * dt * 1.4;
       }
 
-      // Pulse fuse spark or LED
+      // Physically shorten rope fuse + emit live orange sparks!
+      const fuse = b.mesh.getObjectByName('fuse');
       const spark = b.mesh.getObjectByName('spark') ?? b.mesh.getObjectByName('led');
+      if (fuse && b.fuseLeft !== null) {
+        const frac = Math.max(0.15, b.fuseLeft / b.initialFuse);
+        fuse.scale.y = 0.26 * frac;
+        if (spark) {
+          spark.position.y = 0.43 + 0.05 + 0.22 * frac;
+        }
+      }
       if (spark) {
-        const pulse = 0.8 + 0.55 * Math.sin(b.age * (b.fuseLeft !== null && b.fuseLeft < 1.0 ? 28 : 14));
-        spark.scale.setScalar(b.type === 'impact' ? 0.35 * (0.9 + pulse * 0.15) : 0.12 * pulse);
+        const fast = b.fuseLeft !== null && b.fuseLeft < 1.0 ? 32 : 16;
+        const pulse = 0.9 + 0.55 * Math.sin(b.age * fast);
+        spark.scale.setScalar(b.type === 'impact' ? 0.36 * (0.9 + pulse * 0.14) : 1.15 * pulse);
+        spark.rotation.y += dt * 10;
       }
     }
 
@@ -1671,23 +2149,21 @@ export class BombSquadEngine {
 
       pu.vel.y -= GRAVITY * 0.7 * dt;
       pu.pos.addScaledVector(pu.vel, dt);
-      if (pu.pos.y <= FLOOR_Y + 0.48) {
-        pu.pos.y = FLOOR_Y + 0.48;
+      if (pu.pos.y <= FLOOR_Y + 0.5) {
+        pu.pos.y = FLOOR_Y + 0.5;
         pu.vel.y = Math.abs(pu.vel.y) > 1.5 ? -pu.vel.y * 0.38 : 0;
       }
 
       pu.mesh.position.copy(pu.pos);
-      pu.mesh.rotation.y += dt * 1.8;
+      pu.mesh.rotation.y += dt * 2.0;
 
-      // Flash before expiring (powerupbox.py: 5.5s -> 7.0s)
       if (pu.age >= POWERUP_FLASH_TIME) {
         pu.mesh.visible = Math.floor(pu.age * 14) % 2 === 0;
       }
 
-      // Pickup by player
       if (this.player && this.player.alive) {
-        const d = pu.pos.distanceTo(this.player.pos.clone().add(new THREE.Vector3(0, 0.75, 0)));
-        if (d < 1.15) {
+        const d = pu.pos.distanceTo(this.player.pos.clone().add(new THREE.Vector3(0, 0.78, 0)));
+        if (d < 1.2) {
           pu.collected = true;
           this.scene.remove(pu.mesh);
           this.applyPowerup(this.player, pu.type);
@@ -1697,22 +2173,81 @@ export class BombSquadEngine {
     this.powerups = this.powerups.filter((p) => !p.collected);
   }
 
-  private spawnBurstParticles(pos: THREE.Vector3, color: number, count: number): void {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(sharedVfxGeo.sphere, mat.clone());
-      m.position.copy(pos);
+  /** Volumetric cartoon explosion: glowing fireball core + billowing tan/grey smoke puffs */
+  private spawnVolumetricFireball(pos: THREE.Vector3, type: BombType, dense: number): void {
+    const isTnt = type === 'tnt';
+    const isIce = type === 'ice';
+
+    // Core flash spheres
+    const coreCount = Math.max(3, Math.round((isTnt ? 9 : 5) * dense));
+    for (let i = 0; i < coreCount; i++) {
+      const col = isIce ? (i % 2 === 0 ? 0xe0f2fe : 0x38bdf8) : i % 2 === 0 ? 0xfff07c : 0xff6b1a;
+      const mat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95 });
+      const m = new THREE.Mesh(sharedVfxGeo.sphere, mat);
+      m.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.25 + Math.random() * 0.5, (Math.random() - 0.5) * 0.8));
       this.scene.add(m);
-      const speed = 3 + Math.random() * 8;
-      const theta = Math.random() * Math.PI * 2;
-      const up = 2 + Math.random() * 7;
       this.particles.push({
         mesh: m,
-        vel: new THREE.Vector3(Math.cos(theta) * speed, up, Math.sin(theta) * speed),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 4, 2.5 + Math.random() * 4, (Math.random() - 0.5) * 4),
+        rotVel: new THREE.Vector3(),
         age: 0,
-        maxAge: 0.35 + Math.random() * 0.35,
-        scaleStart: 0.8 + Math.random() * 0.7,
-        scaleEnd: 0.05,
+        maxAge: 0.34 + Math.random() * 0.18,
+        scaleStart: isTnt ? 2.4 : 1.5,
+        scaleEnd: isTnt ? 4.4 : 2.6,
+        gravityMult: -0.1,
+      });
+    }
+
+    // Billowing warm cream/grey smoke clouds (just like the preview!)
+    const smokeCount = Math.max(4, Math.round((isTnt ? 11 : 6) * dense));
+    for (let i = 0; i < smokeCount; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: isIce ? 0xdbeafe : 0xe7d9c6,
+        roughness: 0.95,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const m = new THREE.Mesh(sharedVfxGeo.sphere, mat);
+      const a = (i / smokeCount) * Math.PI * 2;
+      m.position.copy(pos).add(new THREE.Vector3(Math.cos(a) * 0.7, 0.4, Math.sin(a) * 0.7));
+      this.scene.add(m);
+      this.particles.push({
+        mesh: m,
+        vel: new THREE.Vector3(Math.cos(a) * (2.5 + Math.random() * 2), 2.8 + Math.random() * 2.5, Math.sin(a) * (2.5 + Math.random() * 2)),
+        rotVel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.65 + Math.random() * 0.35,
+        scaleStart: isTnt ? 1.8 : 1.2,
+        scaleEnd: isTnt ? 3.5 : 2.3,
+        gravityMult: -0.08,
+      });
+    }
+  }
+
+  /** Tumbling 3D cube shatter debris (PVZ 3D & BombSquad signature juice!) */
+  private spawnCubeDebris(pos: THREE.Vector3, color: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.55,
+        transparent: true,
+        opacity: 1,
+      });
+      const m = new THREE.Mesh(sharedVfxGeo.cube, mat);
+      m.position.copy(pos);
+      m.castShadow = this.quality === 'high';
+      this.scene.add(m);
+      const speed = 3.5 + Math.random() * 8.5;
+      const theta = Math.random() * Math.PI * 2;
+      this.particles.push({
+        mesh: m,
+        vel: new THREE.Vector3(Math.cos(theta) * speed, 4 + Math.random() * 8, Math.sin(theta) * speed),
+        rotVel: new THREE.Vector3(Math.random() * 12, Math.random() * 12, Math.random() * 12),
+        age: 0,
+        maxAge: 0.55 + Math.random() * 0.45,
+        scaleStart: 0.7 + Math.random() * 0.85,
+        scaleEnd: 0.1,
+        gravityMult: 0.85,
       });
     }
   }
@@ -1734,9 +2269,9 @@ export class BombSquadEngine {
 
   private spawnScorch(x: number, z: number, radius: number, isIce: boolean): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: isIce ? 0xbae6fd : 0x111111,
+      color: isIce ? 0xbae6fd : 0x1a1410,
       transparent: true,
-      opacity: isIce ? 0.5 : 0.42,
+      opacity: isIce ? 0.55 : 0.44,
       depthWrite: false,
     });
     const m = new THREE.Mesh(sharedVfxGeo.scorch, mat);
@@ -1756,12 +2291,27 @@ export class BombSquadEngine {
         this.particles.splice(i, 1);
         continue;
       }
-      p.vel.y -= GRAVITY * 0.65 * dt;
+      p.vel.y -= GRAVITY * p.gravityMult * dt;
       p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.rotVel.x * dt;
+      p.mesh.rotation.y += p.rotVel.y * dt;
+      p.mesh.rotation.z += p.rotVel.z * dt;
       const frac = p.age / p.maxAge;
       const s = p.scaleStart + (p.scaleEnd - p.scaleStart) * frac;
       p.mesh.scale.setScalar(s);
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - frac;
+      (p.mesh.material as THREE.Material & { opacity: number }).opacity = 1 - frac;
+    }
+
+    for (let i = this.blastLights.length - 1; i >= 0; i--) {
+      const bl = this.blastLights[i];
+      bl.age += dt;
+      if (bl.age >= bl.maxAge) {
+        this.scene.remove(bl.light);
+        this.blastLights.splice(i, 1);
+        continue;
+      }
+      const frac = bl.age / bl.maxAge;
+      bl.light.intensity = bl.peakIntensity * Math.pow(1 - frac, 2);
     }
 
     for (let i = this.shockwaves.length - 1; i >= 0; i--) {
@@ -1787,7 +2337,7 @@ export class BombSquadEngine {
       }
       if (sc.age > 3.0) {
         const fade = 1 - (sc.age - 3.0) / (sc.maxAge - 3.0);
-        (sc.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, fade * 0.42);
+        (sc.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, fade * 0.44);
       }
     }
   }
@@ -1799,14 +2349,14 @@ export class BombSquadEngine {
     let shakeX = 0;
     let shakeY = 0;
     if (this.cameraShake > 0.01) {
-      shakeX = (Math.random() * 2 - 1) * this.cameraShake * 0.7;
-      shakeY = (Math.random() * 2 - 1) * this.cameraShake * 0.55;
+      shakeX = (Math.random() * 2 - 1) * this.cameraShake * 0.72;
+      shakeY = (Math.random() * 2 - 1) * this.cameraShake * 0.58;
       this.cameraShake = Math.max(0, this.cameraShake - dt * 3.4);
     }
 
-    const desiredPos = new THREE.Vector3(targetX + shakeX, 14.2 + shakeY, targetZ + 15.8);
+    const desiredPos = new THREE.Vector3(targetX + shakeX, 13.8 + shakeY, targetZ + 15.6);
     this.camera.position.lerp(desiredPos, Math.min(1, dt * 6));
-    this.camera.lookAt(targetX * 0.65, 0.3, targetZ * 0.55);
+    this.camera.lookAt(targetX * 0.62, 0.4, targetZ * 0.52);
   }
 
   private isOnArena(x: number, z: number): boolean {
@@ -1826,7 +2376,7 @@ export class BombSquadEngine {
   }
 
   private spawnPopupAt(worldPos: THREE.Vector3, text: string, color = '#ffd166'): void {
-    const projected = worldPos.clone().add(new THREE.Vector3(0, 1.8, 0)).project(this.camera);
+    const projected = worldPos.clone().add(new THREE.Vector3(0, 1.9, 0)).project(this.camera);
     if (projected.z > 1) return;
     const sx = (projected.x * 0.5 + 0.5) * window.innerWidth;
     const sy = (-projected.y * 0.5 + 0.5) * window.innerHeight;
@@ -1843,8 +2393,18 @@ export class BombSquadEngine {
           ? `💀 ${p.curseTimer.toFixed(1)}s`
           : `×${p?.maxBombs ?? 1}${p && p.boxingGlovesTimer > 0 ? ' 🥊' : ''}`;
 
-    const waveVal = this.mode === 'meteor_shower' ? Math.floor(this.matchElapsed) : this.wave;
-    const waveLabel = this.mode === 'meteor_shower' ? t('survived') : t('wave');
+    const waveVal =
+      this.mode === 'meteor_shower'
+        ? Math.floor(this.matchElapsed)
+        : this.mode === 'king_of_the_hill'
+          ? this.kothHoldRemaining
+          : this.wave;
+    const waveLabel =
+      this.mode === 'meteor_shower'
+        ? t('survived')
+        : this.mode === 'king_of_the_hill'
+          ? t('flagTimer')
+          : t('wave');
 
     this.callbacks.onHudUpdate({
       score: this.score,

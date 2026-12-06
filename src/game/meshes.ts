@@ -5,22 +5,33 @@ import {
   BOMB_SPECS,
   BombType,
   CharacterDef,
-  POWERUP_COLORS,
   PowerupType,
 } from './constants';
+import {
+  getCharacterFaceTexture,
+  getCourtyardTexture,
+  getDoomShroomTexture,
+  getPowerupBoxTexture,
+  getRampageTexture,
+  getSkyDomeTexture,
+  getTntCrateTexture,
+} from './textures';
 
 export interface FighterRig {
   root: THREE.Group;
   body: THREE.Group;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
   leftGlove: THREE.Mesh;
   rightGlove: THREE.Mesh;
   shieldMesh: THREE.Mesh;
   iceMesh: THREE.Mesh;
   curseRing: THREE.Mesh;
+  dizzyRing: THREE.Group;
+  hpBarGroup: THREE.Group;
+  hpBarFill: THREE.Mesh;
   shadow: THREE.Mesh;
 }
 
@@ -30,74 +41,31 @@ const sharedGeo = {
   cyl: new THREE.CylinderGeometry(1, 1, 1, 16),
   cone: new THREE.ConeGeometry(1, 1, 12),
   torus: new THREE.TorusGeometry(1, 0.16, 10, 24),
-  shadowDisc: new THREE.CircleGeometry(0.65, 20),
+  shadowDisc: new THREE.CircleGeometry(0.68, 20),
+  star: new THREE.OctahedronGeometry(0.11, 0),
 };
 
-const powerupTextureCache = new Map<PowerupType, THREE.CanvasTexture>();
-let tntTextureCache: THREE.CanvasTexture | null = null;
+const outlineMat = new THREE.MeshBasicMaterial({
+  color: 0x161224,
+  side: THREE.BackSide,
+});
 
-function createPowerupTexture(type: PowerupType): THREE.CanvasTexture {
-  const cached = powerupTextureCache.get(type);
-  if (cached) return cached;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  const info = POWERUP_COLORS[type];
-  const hex = `#${info.bg.toString(16).padStart(6, '0')}`;
-
-  ctx.fillStyle = hex;
-  ctx.fillRect(0, 0, 128, 128);
-
-  // Glossy bevel border
-  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(8, 8, 112, 112);
-
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.beginPath();
-  ctx.arc(64, 64, 42, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.font = 'bold 58px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(info.emoji, 64, 68);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  powerupTextureCache.set(type, tex);
-  return tex;
+/** Adds a crisp cartoon inverted-hull ink outline to a mesh (matching stylized toon-3D look) */
+function addOutline(mesh: THREE.Mesh, thickness = 1.075): THREE.Mesh {
+  const hull = new THREE.Mesh(mesh.geometry, outlineMat);
+  hull.scale.setScalar(thickness);
+  mesh.add(hull);
+  return mesh;
 }
 
-function createTntTexture(): THREE.CanvasTexture {
-  if (tntTextureCache) return tntTextureCache;
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#c26a1b';
-  ctx.fillRect(0, 0, 128, 128);
-
-  ctx.strokeStyle = '#7c3f0d';
-  ctx.lineWidth = 10;
-  ctx.strokeRect(5, 5, 118, 118);
-
-  ctx.fillStyle = '#dc2626';
-  ctx.fillRect(10, 38, 108, 52);
-
-  ctx.fillStyle = '#fef08a';
-  ctx.font = '900 38px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('TNT', 64, 66);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tntTextureCache = tex;
-  return tex;
+function toonMat(color: number, roughness = 0.48, emissive = 0x000000, emissiveIntensity = 0): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness: 0.06,
+    emissive,
+    emissiveIntensity,
+  });
 }
 
 export function createFighterRig(
@@ -110,211 +78,323 @@ export function createFighterRig(
   const body = new THREE.Group();
   root.add(body);
 
-  const mainMat = new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.42,
-    metalness: 0.08,
-  });
-  const hiMat = new THREE.MeshStandardMaterial({
-    color: highlight,
-    roughness: 0.35,
-    metalness: 0.12,
-  });
-  const skinMat = new THREE.MeshStandardMaterial({
-    color: style === 'ninja' ? 0x1e293b : 0xfcd5b5,
-    roughness: 0.55,
-  });
+  const skinHex =
+    style === 'bear'
+      ? '#8b5a2b'
+      : style === 'frosty'
+        ? '#f8fafc'
+        : style === 'ninja'
+          ? '#1e293b'
+          : '#fbd3b0';
 
-  // Torso (chunky BombSquad clay style)
-  const torsoScale = style === 'kronk' ? 1.15 : style === 'mel' ? 1.08 : 0.96;
-  const torso = new THREE.Mesh(sharedGeo.sphere, mainMat);
-  torso.scale.set(0.42 * torsoScale, 0.48 * torsoScale, 0.38 * torsoScale);
-  torso.position.y = 0.72;
+  const mainMat = toonMat(color, 0.42);
+  const hiMat = toonMat(highlight, 0.36);
+  const pantsMat = toonMat(style === 'mel' ? 0x64748b : style === 'frosty' ? 0xe2e8f0 : 0x5c3a21, 0.55);
+  const shoeMat = toonMat(0x272030, 0.5);
+  const skinMat = toonMat(parseInt(skinHex.slice(1), 16), 0.55);
+
+  // Body proportions per BombSquad archetype
+  const wScale = style === 'kronk' ? 1.18 : style === 'mel' || style === 'bear' ? 1.14 : style === 'zoe' ? 0.9 : 1.0;
+
+  // Pelvis / Shorts
+  const pelvis = addOutline(new THREE.Mesh(sharedGeo.sphere, pantsMat), 1.08);
+  pelvis.scale.set(0.38 * wScale, 0.28, 0.34 * wScale);
+  pelvis.position.y = 0.48;
+  pelvis.castShadow = true;
+  body.add(pelvis);
+
+  // Torso / Vest
+  const torso = addOutline(new THREE.Mesh(sharedGeo.sphere, mainMat), 1.07);
+  torso.scale.set(0.42 * wScale, 0.44 * (style === 'kronk' ? 1.08 : 1.0), 0.36 * wScale);
+  torso.position.y = 0.78;
   torso.castShadow = true;
   body.add(torso);
 
-  // Belt / sash
-  const belt = new THREE.Mesh(sharedGeo.cyl, hiMat);
-  belt.scale.set(0.41 * torsoScale, 0.11, 0.39 * torsoScale);
+  // Belt / Vest trim
+  const belt = addOutline(new THREE.Mesh(sharedGeo.cyl, hiMat), 1.06);
+  belt.scale.set(0.41 * wScale, 0.1, 0.37 * wScale);
   belt.position.y = 0.58;
   body.add(belt);
 
-  // Head
-  const head = new THREE.Mesh(sharedGeo.sphere, skinMat);
-  head.scale.set(0.34, 0.36, 0.34);
-  head.position.y = 1.32;
+  // Expressive painted Head (UV aligned so front face looks toward +Z)
+  const faceTex = getCharacterFaceTexture(style, skinHex);
+  const headMat = new THREE.MeshStandardMaterial({ map: faceTex, roughness: 0.48, metalness: 0.04 });
+  const head = addOutline(new THREE.Mesh(sharedGeo.sphere, headMat), 1.07);
+  head.scale.set(0.38, 0.4, 0.38);
+  head.position.y = 1.34;
+  head.rotation.y = -Math.PI / 2; // Align UV center (x=0.5) to face +Z
   head.castShadow = true;
   body.add(head);
 
-  // Eyes (facing +Z)
-  const eyeWhiteMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-  for (const sx of [-0.11, 0.11]) {
-    const eye = new THREE.Mesh(sharedGeo.sphere, eyeWhiteMat);
-    eye.scale.set(0.075, 0.09, 0.05);
-    eye.position.set(sx, 1.36, 0.29);
-    body.add(eye);
-    const pupil = new THREE.Mesh(sharedGeo.sphere, pupilMat);
-    pupil.scale.set(0.04, 0.045, 0.03);
-    pupil.position.set(sx, 1.36, 0.33);
-    body.add(pupil);
-  }
-
-  // Distinct headgear per BombSquad character archetype
-  if (style === 'spaz' || style === 'zoe') {
-    const hair = new THREE.Mesh(sharedGeo.cone, hiMat);
-    hair.scale.set(0.28, 0.34, 0.28);
-    hair.position.set(0, 1.68, -0.02);
-    body.add(hair);
-  } else if (style === 'kronk') {
-    const hornL = new THREE.Mesh(sharedGeo.cone, hiMat);
-    hornL.scale.set(0.08, 0.24, 0.08);
-    hornL.position.set(-0.24, 1.62, 0);
-    hornL.rotation.z = 0.45;
-    body.add(hornL);
-    const hornR = hornL.clone();
-    hornR.position.x = 0.24;
-    hornR.rotation.z = -0.45;
-    body.add(hornR);
-  } else if (style === 'mel') {
-    const chefHat = new THREE.Mesh(sharedGeo.cyl, new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 }));
-    chefHat.scale.set(0.3, 0.32, 0.3);
-    chefHat.position.set(0, 1.72, 0);
-    body.add(chefHat);
-  } else if (style === 'ninja') {
-    const band = new THREE.Mesh(sharedGeo.torus, hiMat);
-    band.scale.set(0.33, 0.33, 0.33);
+  // Signature BombSquad headgear & accessories!
+  if (style === 'spaz') {
+    // Red headband + spiky dark hair
+    const band = addOutline(new THREE.Mesh(sharedGeo.torus, toonMat(0xef4444, 0.4)), 1.08);
     band.rotation.x = Math.PI / 2;
-    band.position.y = 1.46;
+    band.scale.set(0.37, 0.37, 0.32);
+    band.position.y = 1.48;
     body.add(band);
+
+    const hairMat = toonMat(0x1f2937, 0.5);
+    for (const [hx, hz, rz] of [
+      [-0.14, -0.02, 0.25],
+      [0, 0.02, 0],
+      [0.14, -0.02, -0.25],
+      [0, -0.14, 0],
+    ]) {
+      const spike = addOutline(new THREE.Mesh(sharedGeo.cone, hairMat), 1.1);
+      spike.scale.set(0.11, 0.28, 0.11);
+      spike.position.set(hx, 1.72, hz);
+      spike.rotation.z = rz;
+      body.add(spike);
+    }
+  } else if (style === 'kronk') {
+    // Viking iron helmet + curved ivory horns + fur pauldrons
+    const helm = addOutline(
+      new THREE.Mesh(new THREE.SphereGeometry(0.41, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56), toonMat(0x94a3b8, 0.32)),
+      1.07,
+    );
+    helm.position.y = 1.38;
+    body.add(helm);
+    const hornMat = toonMat(0xfef3c7, 0.4);
+    for (const sx of [-1, 1]) {
+      const horn = addOutline(new THREE.Mesh(sharedGeo.cone, hornMat), 1.1);
+      horn.scale.set(0.09, 0.32, 0.09);
+      horn.position.set(sx * 0.38, 1.66, 0.02);
+      horn.rotation.z = -sx * 0.65;
+      body.add(horn);
+    }
+  } else if (style === 'zoe') {
+    // Punk hair tuft + glowing goggles
+    const tuft = addOutline(new THREE.Mesh(sharedGeo.cone, hiMat), 1.1);
+    tuft.scale.set(0.24, 0.38, 0.26);
+    tuft.position.set(0, 1.75, -0.06);
+    tuft.rotation.x = -0.35;
+    body.add(tuft);
+  } else if (style === 'mel') {
+    // Iconic tall pleated Chef Toque + red neckerchief
+    const hatBase = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0xffffff, 0.4)), 1.07);
+    hatBase.scale.set(0.32, 0.24, 0.32);
+    hatBase.position.y = 1.68;
+    body.add(hatBase);
+    const puff = addOutline(new THREE.Mesh(sharedGeo.sphere, toonMat(0xffffff, 0.4)), 1.06);
+    puff.scale.set(0.4, 0.24, 0.38);
+    puff.position.y = 1.88;
+    body.add(puff);
+    const scarf = addOutline(new THREE.Mesh(sharedGeo.torus, toonMat(0xef4444, 0.4)), 1.08);
+    scarf.rotation.x = Math.PI / 2;
+    scarf.scale.set(0.32, 0.32, 0.4);
+    scarf.position.y = 1.02;
+    body.add(scarf);
+  } else if (style === 'ninja') {
+    // Ninja hood band + katana hilt on back
+    const band = addOutline(new THREE.Mesh(sharedGeo.torus, hiMat), 1.08);
+    band.rotation.x = Math.PI / 2;
+    band.scale.set(0.38, 0.38, 0.28);
+    band.position.y = 1.5;
+    body.add(band);
+    const sword = addOutline(new THREE.Mesh(sharedGeo.box, toonMat(0x0f172a, 0.3)), 1.12);
+    sword.scale.set(0.08, 0.9, 0.08);
+    sword.position.set(0.12, 0.95, -0.38);
+    sword.rotation.z = -0.5;
+    body.add(sword);
   } else if (style === 'pirate') {
-    const hat = new THREE.Mesh(sharedGeo.box, new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.5 }));
-    hat.scale.set(0.68, 0.16, 0.44);
-    hat.position.set(0, 1.66, 0);
-    body.add(hat);
+    // Pirate tricorne captain hat
+    const brim = addOutline(new THREE.Mesh(sharedGeo.box, toonMat(0x1e1b4b, 0.5)), 1.07);
+    brim.scale.set(0.86, 0.14, 0.56);
+    brim.position.set(0, 1.65, 0);
+    body.add(brim);
+    const crown = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x1e1b4b, 0.5)), 1.07);
+    crown.scale.set(0.32, 0.24, 0.32);
+    crown.position.set(0, 1.78, 0);
+    body.add(crown);
+  } else if (style === 'bear') {
+    // Grizzly bear round ears
+    for (const sx of [-0.28, 0.28]) {
+      const ear = addOutline(new THREE.Mesh(sharedGeo.sphere, mainMat), 1.1);
+      ear.scale.setScalar(0.14);
+      ear.position.set(sx, 1.66, 0);
+      body.add(ear);
+    }
+  } else if (style === 'frosty') {
+    // Snowman carrot nose + classic black top hat
+    const carrot = addOutline(new THREE.Mesh(sharedGeo.cone, toonMat(0xf97316, 0.4)), 1.12);
+    carrot.scale.set(0.07, 0.28, 0.07);
+    carrot.rotation.x = Math.PI / 2;
+    carrot.position.set(0, 1.32, 0.45);
+    body.add(carrot);
+    const brim = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x1e293b, 0.45)), 1.08);
+    brim.scale.set(0.46, 0.06, 0.46);
+    brim.position.y = 1.68;
+    body.add(brim);
+    const top = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x1e293b, 0.45)), 1.08);
+    top.scale.set(0.28, 0.34, 0.28);
+    top.position.y = 1.86;
+    body.add(top);
   }
 
-  // Arms
-  const leftArm = new THREE.Mesh(sharedGeo.sphere, mainMat);
-  leftArm.scale.set(0.15, 0.32, 0.15);
-  leftArm.position.set(-0.48 * torsoScale, 0.8, 0.05);
-  leftArm.castShadow = true;
-  body.add(leftArm);
+  // Articulated Arms (pivoting at shoulder!)
+  const makeArm = (side: -1 | 1): { group: THREE.Group; glove: THREE.Mesh } => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.46 * wScale, 0.96, 0);
+    const armMesh = addOutline(new THREE.Mesh(sharedGeo.sphere, style === 'spaz' ? skinMat : mainMat), 1.1);
+    armMesh.scale.set(0.14, 0.3, 0.14);
+    armMesh.position.set(0, -0.18, 0.05);
+    armMesh.castShadow = true;
+    pivot.add(armMesh);
 
-  const rightArm = new THREE.Mesh(sharedGeo.sphere, mainMat);
-  rightArm.scale.set(0.15, 0.32, 0.15);
-  rightArm.position.set(0.48 * torsoScale, 0.8, 0.05);
-  rightArm.castShadow = true;
-  body.add(rightArm);
+    const hand = addOutline(new THREE.Mesh(sharedGeo.sphere, skinMat), 1.12);
+    hand.scale.setScalar(0.13);
+    hand.position.set(0, -0.4, 0.1);
+    pivot.add(hand);
 
-  // Boxing gloves (hidden unless punch powerup active)
-  const gloveMat = new THREE.MeshStandardMaterial({
-    color: 0xff2d20,
-    roughness: 0.25,
-    metalness: 0.1,
-    emissive: 0x660000,
-  });
-  const leftGlove = new THREE.Mesh(sharedGeo.sphere, gloveMat);
-  leftGlove.scale.set(0.24, 0.24, 0.26);
-  leftGlove.position.set(-0.52 * torsoScale, 0.68, 0.22);
-  leftGlove.visible = false;
-  body.add(leftGlove);
+    // Big glossy red Boxing Glove (hidden unless punch powerup active)
+    const glove = addOutline(new THREE.Mesh(sharedGeo.sphere, toonMat(0xff2020, 0.22, 0x550000, 0.4)), 1.08);
+    glove.scale.set(0.24, 0.24, 0.28);
+    glove.position.set(0, -0.42, 0.18);
+    glove.visible = false;
+    pivot.add(glove);
 
-  const rightGlove = leftGlove.clone();
-  rightGlove.position.x = 0.52 * torsoScale;
-  body.add(rightGlove);
+    body.add(pivot);
+    return { group: pivot, glove };
+  };
 
-  // Legs
-  const leftLeg = new THREE.Mesh(sharedGeo.sphere, hiMat);
-  leftLeg.scale.set(0.16, 0.25, 0.18);
-  leftLeg.position.set(-0.2, 0.24, 0);
-  leftLeg.castShadow = true;
-  body.add(leftLeg);
+  const leftA = makeArm(-1);
+  const rightA = makeArm(1);
 
-  const rightLeg = new THREE.Mesh(sharedGeo.sphere, hiMat);
-  rightLeg.scale.set(0.16, 0.25, 0.18);
-  rightLeg.position.set(0.2, 0.24, 0);
-  rightLeg.castShadow = true;
-  body.add(rightLeg);
+  // Articulated Legs + Sneakers
+  const makeLeg = (side: -1 | 1): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 0.2, 0.42, 0);
+    const leg = addOutline(new THREE.Mesh(sharedGeo.sphere, pantsMat), 1.1);
+    leg.scale.set(0.14, 0.22, 0.14);
+    leg.position.set(0, -0.16, 0);
+    leg.castShadow = true;
+    pivot.add(leg);
 
-  // Player ring indicator on ground
+    const shoe = addOutline(new THREE.Mesh(sharedGeo.box, shoeMat), 1.1);
+    shoe.scale.set(0.2, 0.13, 0.3);
+    shoe.position.set(0, -0.34, 0.06);
+    pivot.add(shoe);
+
+    body.add(pivot);
+    return pivot;
+  };
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+
+  // Glowing cyan Player Ring on ground (matching preview!)
   if (isPlayer) {
     const ring = new THREE.Mesh(
-      sharedGeo.torus,
-      new THREE.MeshBasicMaterial({ color: 0x2ce4ff, transparent: true, opacity: 0.85 }),
+      new THREE.RingGeometry(0.62, 0.84, 32),
+      new THREE.MeshBasicMaterial({ color: 0x2ce4ff, transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
     );
-    ring.rotation.x = Math.PI / 2;
-    ring.scale.set(0.68, 0.68, 0.25);
-    ring.position.y = 0.05;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.04;
     root.add(ring);
   }
 
-  // Energy Shield bubble (from BombSquad shield powerup)
+  // Energy Shield Bubble
   const shieldMesh = new THREE.Mesh(
     sharedGeo.sphere,
     new THREE.MeshStandardMaterial({
       color: 0x60a5fa,
       emissive: 0x2563eb,
-      emissiveIntensity: 0.6,
+      emissiveIntensity: 0.65,
       transparent: true,
-      opacity: 0.34,
-      roughness: 0.1,
+      opacity: 0.36,
+      roughness: 0.08,
     }),
   );
-  shieldMesh.scale.set(0.95, 1.05, 0.95);
-  shieldMesh.position.y = 0.92;
+  shieldMesh.scale.set(1.02, 1.12, 1.02);
+  shieldMesh.position.y = 0.95;
   shieldMesh.visible = false;
   body.add(shieldMesh);
 
-  // Ice Freeze block
-  const iceMesh = new THREE.Mesh(
-    sharedGeo.box,
-    new THREE.MeshStandardMaterial({
-      color: 0xbae6fd,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.4,
-      transparent: true,
-      opacity: 0.56,
-      roughness: 0.12,
-    }),
+  // Crystal Ice Block when frozen
+  const iceMesh = addOutline(
+    new THREE.Mesh(
+      sharedGeo.box,
+      new THREE.MeshStandardMaterial({
+        color: 0xbae6fd,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.58,
+        roughness: 0.1,
+      }),
+    ),
+    1.04,
   );
-  iceMesh.scale.set(1.25, 1.85, 1.25);
-  iceMesh.position.y = 0.92;
+  iceMesh.scale.set(1.3, 1.95, 1.3);
+  iceMesh.position.y = 0.95;
   iceMesh.visible = false;
   body.add(iceMesh);
 
-  // Cursed purple aura ring
+  // Cursed Purple Halo
   const curseRing = new THREE.Mesh(
     sharedGeo.torus,
-    new THREE.MeshBasicMaterial({ color: 0xc026d3, transparent: true, opacity: 0.9 }),
+    new THREE.MeshBasicMaterial({ color: 0xd946ef, transparent: true, opacity: 0.95 }),
   );
   curseRing.rotation.x = Math.PI / 2;
-  curseRing.scale.set(0.85, 0.85, 0.45);
-  curseRing.position.y = 1.85;
+  curseRing.scale.set(0.86, 0.86, 0.4);
+  curseRing.position.y = 1.98;
   curseRing.visible = false;
   body.add(curseRing);
 
-  // Ground contact shadow
+  // Orbiting Dizzy Stars when stunned!
+  const dizzyRing = new THREE.Group();
+  dizzyRing.position.y = 1.95;
+  dizzyRing.visible = false;
+  const starMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const s = new THREE.Mesh(sharedGeo.star, starMat);
+    s.position.set(Math.cos(a) * 0.55, 0, Math.sin(a) * 0.55);
+    dizzyRing.add(s);
+  }
+  body.add(dizzyRing);
+
+  // Floating 3D Health Bar (shown on damaged bots)
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.y = 2.28;
+  hpBarGroup.visible = false;
+  const hpBg = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.08, 0.16),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide }),
+  );
+  const hpBarFill = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.0, 0.1),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide }),
+  );
+  hpBarFill.position.z = 0.01;
+  hpBarGroup.add(hpBg, hpBarFill);
+  root.add(hpBarGroup);
+
+  // Crisp soft contact shadow
   const shadow = new THREE.Mesh(
     sharedGeo.shadowDisc,
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.34, depthWrite: false }),
+    new THREE.MeshBasicMaterial({ color: 0x0b1220, transparent: true, opacity: 0.34, depthWrite: false }),
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.03;
+  shadow.position.y = 0.025;
   root.add(shadow);
 
   return {
     root,
     body,
-    leftArm,
-    rightArm,
+    leftArm: leftA.group,
+    rightArm: rightA.group,
     leftLeg,
     rightLeg,
-    leftGlove,
-    rightGlove,
+    leftGlove: leftA.glove,
+    rightGlove: rightA.glove,
     shieldMesh,
     iceMesh,
     curseRing,
+    dizzyRing,
+    hpBarGroup,
+    hpBarFill,
     shadow,
   };
 }
@@ -324,89 +404,80 @@ export function createBombMesh(type: BombType): THREE.Group {
   const spec = BOMB_SPECS[type];
 
   if (type === 'tnt') {
-    const crate = new THREE.Mesh(
-      sharedGeo.box,
-      new THREE.MeshStandardMaterial({
-        map: createTntTexture(),
-        roughness: 0.55,
-      }),
+    const crate = addOutline(
+      new THREE.Mesh(sharedGeo.box, new THREE.MeshStandardMaterial({ map: getTntCrateTexture(), roughness: 0.5 })),
+      1.055,
     );
-    crate.scale.set(1.05, 1.05, 1.05);
+    crate.scale.set(1.08, 1.08, 1.08);
     crate.castShadow = true;
     group.add(crate);
     return group;
   }
 
   if (type === 'land_mine') {
-    const disc = new THREE.Mesh(
-      sharedGeo.cyl,
-      new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.35, metalness: 0.4 }),
-    );
-    disc.scale.set(0.46, 0.16, 0.46);
+    const disc = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(spec.color, 0.32)), 1.08);
+    disc.scale.set(0.48, 0.16, 0.48);
     disc.castShadow = true;
     group.add(disc);
 
-    const led = new THREE.Mesh(
-      sharedGeo.sphere,
-      new THREE.MeshStandardMaterial({
-        color: spec.accentColor,
-        emissive: spec.accentColor,
-        emissiveIntensity: 1.5,
-      }),
-    );
+    const led = new THREE.Mesh(sharedGeo.sphere, toonMat(spec.accentColor, 0.2, spec.accentColor, 1.6));
     led.name = 'led';
-    led.scale.set(0.14, 0.1, 0.14);
-    led.position.y = 0.11;
+    led.scale.set(0.15, 0.11, 0.15);
+    led.position.y = 0.12;
     group.add(led);
+
+    const proxRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.68, 24),
+      new THREE.MeshBasicMaterial({ color: 0xff2d55, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
+    );
+    proxRing.rotation.x = -Math.PI / 2;
+    proxRing.position.y = -0.06;
+    group.add(proxRing);
     return group;
   }
 
-  // Standard / Ice / Sticky / Impact spherical bomb
-  const radius = type === 'impact' ? 0.34 : 0.39;
-  const ball = new THREE.Mesh(
-    sharedGeo.sphere,
-    new THREE.MeshStandardMaterial({
-      color: spec.color,
-      roughness: type === 'sticky' ? 0.25 : 0.3,
-      metalness: type === 'normal' || type === 'impact' ? 0.45 : 0.15,
-      emissive: type === 'ice' ? 0x0284c7 : type === 'sticky' ? 0x166534 : 0x000000,
-      emissiveIntensity: 0.35,
-    }),
+  // Spherical bombs (normal, ice, sticky, impact) with glossy specular & toon outline
+  const radius = type === 'impact' ? 0.36 : 0.43;
+  const ball = addOutline(
+    new THREE.Mesh(
+      sharedGeo.sphere,
+      new THREE.MeshStandardMaterial({
+        color: spec.color,
+        roughness: type === 'sticky' ? 0.2 : 0.26,
+        metalness: type === 'normal' || type === 'impact' ? 0.35 : 0.12,
+        emissive: type === 'ice' ? 0x0284c7 : type === 'sticky' ? 0x16a34a : 0x000000,
+        emissiveIntensity: type === 'sticky' || type === 'ice' ? 0.42 : 0,
+      }),
+    ),
+    1.08,
   );
   ball.scale.setScalar(radius);
   ball.castShadow = true;
   group.add(ball);
 
   if (type === 'impact') {
-    // Spiky trigger band
-    const band = new THREE.Mesh(
-      sharedGeo.torus,
-      new THREE.MeshStandardMaterial({
-        color: spec.accentColor,
-        emissive: spec.accentColor,
-        emissiveIntensity: 1.1,
-      }),
-    );
+    const band = addOutline(new THREE.Mesh(sharedGeo.torus, toonMat(spec.accentColor, 0.2, spec.accentColor, 1.3)), 1.08);
     band.name = 'led';
-    band.scale.set(0.35, 0.35, 0.35);
+    band.scale.set(0.36, 0.36, 0.36);
     group.add(band);
   } else {
-    // Fuse + glowing spark tip
-    const cap = new THREE.Mesh(
-      sharedGeo.cyl,
-      new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.3 }),
-    );
-    cap.scale.set(0.1, 0.12, 0.1);
+    // Brass fuse collar + shrinking rope fuse + bright starburst spark
+    const cap = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0xb45309, 0.35)), 1.12);
+    cap.scale.set(0.13, 0.13, 0.13);
     cap.position.y = radius;
     group.add(cap);
 
-    const spark = new THREE.Mesh(
-      sharedGeo.sphere,
-      new THREE.MeshBasicMaterial({ color: spec.accentColor }),
-    );
+    const fuse = new THREE.Mesh(sharedGeo.cyl, toonMat(0xd6b07a, 0.8));
+    fuse.name = 'fuse';
+    fuse.scale.set(0.045, 0.26, 0.045);
+    fuse.position.set(0.05, radius + 0.14, 0);
+    fuse.rotation.z = -0.35;
+    group.add(fuse);
+
+    const spark = new THREE.Mesh(sharedGeo.star, new THREE.MeshBasicMaterial({ color: spec.accentColor }));
     spark.name = 'spark';
-    spark.scale.setScalar(0.11);
-    spark.position.set(0.06, radius + 0.16, 0);
+    spark.scale.setScalar(1.3);
+    spark.position.set(0.11, radius + 0.27, 0);
     group.add(spark);
   }
 
@@ -415,140 +486,341 @@ export function createBombMesh(type: BombType): THREE.Group {
 
 export function createPowerupMesh(type: PowerupType): THREE.Group {
   const group = new THREE.Group();
-  const box = new THREE.Mesh(
-    sharedGeo.box,
-    new THREE.MeshStandardMaterial({
-      map: createPowerupTexture(type),
-      roughness: 0.28,
-      metalness: 0.1,
-    }),
+  const box = addOutline(
+    new THREE.Mesh(
+      sharedGeo.box,
+      new THREE.MeshStandardMaterial({
+        map: getPowerupBoxTexture(type),
+        roughness: 0.22,
+        metalness: 0.08,
+        emissive: 0x222222,
+        emissiveIntensity: 0.2,
+      }),
+    ),
+    1.06,
   );
-  box.scale.set(0.84, 0.84, 0.84);
+  box.scale.set(0.92, 0.92, 0.92);
   box.castShadow = true;
   group.add(box);
   return group;
 }
 
+/** Authentic BombSquad Spawner Portal (spawner.py red pulsing beacon + ring!) */
+export function createSpawnerPortal(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.55, 1.05, 32),
+    new THREE.MeshBasicMaterial({ color: 0xff2d55, transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.06;
+  ring.name = 'ring';
+  g.add(ring);
+
+  const core = new THREE.Mesh(
+    new THREE.CircleGeometry(0.55, 24),
+    new THREE.MeshBasicMaterial({ color: 0x2a0815, transparent: true, opacity: 0.8, side: THREE.DoubleSide }),
+  );
+  core.rotation.x = -Math.PI / 2;
+  core.position.y = 0.05;
+  g.add(core);
+
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.7, 0.95, 2.2, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0xff4d6d,
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  beam.position.y = 1.1;
+  beam.name = 'beam';
+  g.add(beam);
+
+  return g;
+}
+
+/** King of the Hill 3D waving flag & glowing capture stand (kingofthehill.py) */
+export function createKothFlag(): {
+  group: THREE.Group;
+  cloth: THREE.Mesh;
+  zoneRing: THREE.Mesh;
+} {
+  const group = new THREE.Group();
+
+  const stand = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x94a3b8, 0.4)), 1.08);
+  stand.scale.set(0.45, 0.14, 0.45);
+  stand.position.y = 0.07;
+  group.add(stand);
+
+  const pole = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0xe2e8f0, 0.3)), 1.15);
+  pole.scale.set(0.06, 2.6, 0.06);
+  pole.position.y = 1.3;
+  pole.castShadow = true;
+  group.add(pole);
+
+  const finial = addOutline(new THREE.Mesh(sharedGeo.sphere, toonMat(0xfacc15, 0.25)), 1.1);
+  finial.scale.setScalar(0.14);
+  finial.position.y = 2.64;
+  group.add(finial);
+
+  const cloth = addOutline(
+    new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.72, 0.07),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x334155, emissiveIntensity: 0.25, roughness: 0.45 }),
+    ),
+    1.06,
+  );
+  cloth.position.set(0.6, 2.15, 0);
+  cloth.castShadow = true;
+  group.add(cloth);
+
+  const zoneRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.35, 2.75, 42),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78, side: THREE.DoubleSide }),
+  );
+  zoneRing.rotation.x = -Math.PI / 2;
+  zoneRing.position.y = 0.04;
+  group.add(zoneRing);
+
+  return { group, cloth, zoneRing };
+}
+
+/** Stylized lush toon tree for arena background scenery */
+function createStylizedTree(scale = 1): THREE.Group {
+  const t = new THREE.Group();
+  const trunk = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0x8b5a2b, 0.85)), 1.06);
+  trunk.scale.set(0.55, 2.4, 0.55);
+  trunk.position.y = 1.2;
+  t.add(trunk);
+
+  const foliageMat = toonMat(0x4ade80, 0.65);
+  const foliageDark = toonMat(0x22c55e, 0.7);
+  for (const [fx, fy, fz, r, dark] of [
+    [0, 3.1, 0, 1.55, false],
+    [-0.95, 2.45, 0.4, 1.05, true],
+    [0.95, 2.55, -0.3, 1.1, true],
+    [0.15, 3.9, 0.2, 0.95, false],
+  ] as const) {
+    const puff = addOutline(new THREE.Mesh(sharedGeo.sphere, dark ? foliageDark : foliageMat), 1.05);
+    puff.scale.setScalar(r);
+    puff.position.set(fx, fy, fz);
+    t.add(puff);
+  }
+  t.scale.setScalar(scale);
+  return t;
+}
+
+/** Giant red-orange spotted decorative mushroom for Doom Shroom scenery */
+function createGiantMushroom(scale = 1): THREE.Group {
+  const m = new THREE.Group();
+  const stem = addOutline(new THREE.Mesh(sharedGeo.cyl, toonMat(0xfef3c7, 0.7)), 1.06);
+  stem.scale.set(0.55, 2.1, 0.55);
+  stem.position.y = 1.05;
+  m.add(stem);
+
+  const cap = addOutline(
+    new THREE.Mesh(
+      new THREE.SphereGeometry(1.7, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      toonMat(0xea580c, 0.5),
+    ),
+    1.05,
+  );
+  cap.position.y = 1.75;
+  m.add(cap);
+
+  const spotMat = toonMat(0xfffbeb, 0.4);
+  for (const [sx, sy, sz, r] of [
+    [0.7, 2.7, 0.8, 0.34],
+    [-0.85, 2.5, 0.7, 0.28],
+    [0.1, 3.3, 0.3, 0.32],
+    [-0.4, 2.8, -0.9, 0.3],
+    [0.9, 2.4, -0.6, 0.26],
+  ]) {
+    const sp = new THREE.Mesh(sharedGeo.sphere, spotMat);
+    sp.scale.set(r, r * 0.55, r);
+    sp.position.set(sx, sy, sz);
+    m.add(sp);
+  }
+
+  m.scale.setScalar(scale);
+  return m;
+}
+
+/** Builds a rich sunlit 3D arena + painted sky dome + background scenery */
 export function buildArenaGroup(arenaId: ArenaId): THREE.Group {
   const def = ARENAS[arenaId];
   const group = new THREE.Group();
 
-  if (def.shape === 'circle') {
-    // Doom Shroom: giant floating mushroom island!
-    const topGeo = new THREE.CylinderGeometry(1, 0.94, 1.2, 42);
+  // Sunlit Painted Sky Dome (with clouds + mountain horizon)
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(85, 28, 18),
+    new THREE.MeshBasicMaterial({ map: getSkyDomeTexture(def.skyTheme), side: THREE.BackSide, fog: false }),
+  );
+  group.add(skyDome);
+
+  if (arenaId === 'doom_shroom') {
+    // Giant mossy floating Doom Shroom cap!
+    const topGeo = new THREE.CylinderGeometry(1, 0.96, 1.35, 48);
     const topMat = new THREE.MeshStandardMaterial({
-      color: def.topColor,
-      roughness: 0.78,
+      map: getDoomShroomTexture(),
+      roughness: 0.76,
     });
     const top = new THREE.Mesh(topGeo, topMat);
     top.scale.set(def.radiusX, 1, def.radiusZ);
-    top.position.y = -0.6;
+    top.position.y = -0.675;
     top.receiveShadow = true;
     group.add(top);
 
-    // Colorful mushroom rim
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(1, 0.06, 12, 48),
-      new THREE.MeshStandardMaterial({ color: def.rimColor, roughness: 0.65 }),
+    // Thick rounded red-orange spotted cap rim
+    const rim = addOutline(
+      new THREE.Mesh(new THREE.TorusGeometry(1, 0.085, 14, 52), toonMat(0xd94e1f, 0.55)),
+      1.03,
     );
     rim.rotation.x = Math.PI / 2;
     rim.scale.set(def.radiusX, def.radiusZ, 1);
-    rim.position.y = -0.05;
+    rim.position.y = -0.38;
     group.add(rim);
 
-    // Mushroom stalk underneath
-    const stalk = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.8, 2.2, 12, 24),
-      new THREE.MeshStandardMaterial({ color: 0xe7d3b7, roughness: 0.85 }),
+    // Cream mushroom gill ring + sturdy stalk below
+    const gills = new THREE.Mesh(
+      new THREE.CylinderGeometry(def.radiusX * 0.85, 4.4, 2.2, 32),
+      toonMat(0xebd4b0, 0.85),
     );
-    stalk.position.y = -7.2;
+    gills.position.y = -2.2;
+    group.add(gills);
+
+    const stalk = addOutline(
+      new THREE.Mesh(new THREE.CylinderGeometry(4.4, 3.0, 14, 26), toonMat(0xf5e6c8, 0.82)),
+      1.03,
+    );
+    stalk.position.y = -9.5;
     group.add(stalk);
 
-    // Decorative glowing mushroom spots on rim
-    const spotMat = new THREE.MeshStandardMaterial({
-      color: 0xfef08a,
-      emissive: 0xca8a04,
-      emissiveIntensity: 0.25,
-    });
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
-      const spot = new THREE.Mesh(sharedGeo.cyl, spotMat);
-      spot.scale.set(0.65, 0.06, 0.55);
-      spot.position.set(Math.cos(a) * (def.radiusX - 1.2), 0.01, Math.sin(a) * (def.radiusZ - 1.2));
-      group.add(spot);
+    // Surrounding stylized trees & giant spotted mushrooms (matching preview!)
+    const scenery: Array<{ type: 'tree' | 'shroom'; x: number; y: number; z: number; s: number }> = [
+      { type: 'tree', x: -11.5, y: -3.2, z: -9.5, s: 1.55 },
+      { type: 'tree', x: 11.2, y: -3.0, z: -9.8, s: 1.65 },
+      { type: 'tree', x: -15.2, y: -5.5, z: 3.5, s: 1.4 },
+      { type: 'tree', x: 15.0, y: -5.2, z: 4.0, s: 1.45 },
+      { type: 'shroom', x: -9.8, y: -2.4, z: -11.4, s: 1.3 },
+      { type: 'shroom', x: -13.2, y: -3.8, z: -7.0, s: 0.9 },
+      { type: 'shroom', x: 10.6, y: -2.6, z: -8.6, s: 1.25 },
+      { type: 'shroom', x: 13.8, y: -4.2, z: -4.0, s: 0.95 },
+    ];
+    for (const sc of scenery) {
+      const obj = sc.type === 'tree' ? createStylizedTree(sc.s) : createGiantMushroom(sc.s);
+      obj.position.set(sc.x, sc.y, sc.z);
+      group.add(obj);
     }
-  } else {
-    // Courtyard or Rampage rectangular floating cliff arena
+  } else if (arenaId === 'courtyard') {
+    // Sunlit medieval cobblestone courtyard
     const top = new THREE.Mesh(
-      new THREE.BoxGeometry(def.radiusX * 2, 1.3, def.radiusZ * 2),
-      new THREE.MeshStandardMaterial({ color: def.topColor, roughness: 0.8 }),
+      new THREE.BoxGeometry(def.radiusX * 2, 1.4, def.radiusZ * 2),
+      new THREE.MeshStandardMaterial({ map: getCourtyardTexture(), roughness: 0.78 }),
     );
-    top.position.y = -0.65;
+    top.position.y = -0.7;
     top.receiveShadow = true;
     group.add(top);
 
-    // Subtle stone grid tile lines on surface
-    const tileMat = new THREE.MeshStandardMaterial({
-      color: def.rimColor,
-      roughness: 0.75,
-    });
-    const borderThick = 0.45;
-    const edgeN = new THREE.Mesh(new THREE.BoxGeometry(def.radiusX * 2 + 0.3, 0.24, borderThick), tileMat);
-    edgeN.position.set(0, 0.02, -def.radiusZ);
-    group.add(edgeN);
-    const edgeS = edgeN.clone();
-    edgeS.position.z = def.radiusZ;
-    group.add(edgeS);
-
-    // Deep rocky cliff underside
-    const cliff = new THREE.Mesh(
-      new THREE.BoxGeometry(def.radiusX * 1.82, 10, def.radiusZ * 1.82),
-      new THREE.MeshStandardMaterial({ color: def.cliffColor, roughness: 0.92 }),
+    // Stone cliff foundation
+    const cliff = addOutline(
+      new THREE.Mesh(new THREE.BoxGeometry(def.radiusX * 1.9, 12, def.radiusZ * 1.9), toonMat(0x64748b, 0.9)),
+      1.015,
     );
-    cliff.position.y = -6.3;
+    cliff.position.y = -7.3;
     group.add(cliff);
 
-    if (arenaId === 'courtyard') {
-      // Decorative corner castle pillars
-      const pillarMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 });
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const p = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.2, 1.1), pillarMat);
-          p.position.set(sx * (def.radiusX - 0.7), 1.1, sz * (def.radiusZ - 0.7));
-          p.castShadow = true;
-          group.add(p);
+    // Medieval corner stone sniper turrets + golden torches + red banners
+    const stoneMat = toonMat(0x94a3b8, 0.75);
+    const bannerMat = toonMat(0xdc2626, 0.6);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const tower = addOutline(new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.0, 1.8), stoneMat), 1.04);
+        tower.position.set(sx * (def.radiusX - 0.6), 1.5, sz * (def.radiusZ - 0.6));
+        tower.castShadow = true;
+        group.add(tower);
+
+        // Glowing torch flame atop corner turrets
+        const flame = new THREE.Mesh(sharedGeo.sphere, toonMat(0xffb830, 0.1, 0xff6b00, 1.8));
+        flame.scale.set(0.28, 0.42, 0.28);
+        flame.position.set(sx * (def.radiusX - 0.6), 3.35, sz * (def.radiusZ - 0.6));
+        group.add(flame);
+
+        if (sz < 0) {
+          const banner = addOutline(new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.5, 0.1), bannerMat), 1.06);
+          banner.position.set(sx * (def.radiusX - 0.6), 1.6, sz * (def.radiusZ - 1.55));
+          group.add(banner);
         }
       }
     }
+
+    // Scenic castle walls & alpine trees around courtyard
+    for (const [tx, tz] of [
+      [-15, -10],
+      [15, -10],
+      [-16, 2],
+      [16, 2],
+    ]) {
+      const tr = createStylizedTree(1.4);
+      tr.position.set(tx, -4.5, tz);
+      group.add(tr);
+    }
+  } else {
+    // Rampage golden canyon ledge with timber deck & guardrails
+    const top = new THREE.Mesh(
+      new THREE.BoxGeometry(def.radiusX * 2, 1.4, def.radiusZ * 2),
+      new THREE.MeshStandardMaterial({ map: getRampageTexture(), roughness: 0.78 }),
+    );
+    top.position.y = -0.7;
+    top.receiveShadow = true;
+    group.add(top);
+
+    const cliff = addOutline(
+      new THREE.Mesh(new THREE.BoxGeometry(def.radiusX * 1.86, 12, def.radiusZ * 1.84), toonMat(0x7c3f1d, 0.92)),
+      1.015,
+    );
+    cliff.position.y = -7.3;
+    group.add(cliff);
+
+    // Timber corner posts & guard posts
+    const woodMat = toonMat(0x78350f, 0.8);
+    for (const px of [-def.radiusX + 0.5, 0, def.radiusX - 0.5]) {
+      const post = addOutline(new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.2, 0.42), woodMat), 1.08);
+      post.position.set(px, 0.6, -def.radiusZ + 0.2);
+      post.castShadow = true;
+      group.add(post);
+    }
+
+    // Distant canyon mesa rocks below
+    const rockMat = toonMat(0xb45309, 0.9);
+    for (const [rx, ry, rz, sx, sy, sz] of [
+      [-15, -7, -11, 5.5, 9, 4.5],
+      [15, -6.5, -10, 6.0, 10, 4.5],
+      [0, -10, -16, 12, 8, 5],
+    ]) {
+      const mesa = addOutline(new THREE.Mesh(sharedGeo.box, rockMat), 1.02);
+      mesa.scale.set(sx, sy, sz);
+      mesa.position.set(rx, ry, rz);
+      group.add(mesa);
+    }
   }
 
-  // Center arena emblem
-  const emblem = new THREE.Mesh(
-    new THREE.RingGeometry(1.5, 1.9, 32),
-    new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.14,
-      side: THREE.DoubleSide,
-    }),
-  );
-  emblem.rotation.x = -Math.PI / 2;
-  emblem.position.y = 0.02;
-  group.add(emblem);
-
-  // Ambient floating clouds below island for depth
+  // Soft sunlit floating clouds around the sky valley
   const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0x4c3a7a,
-    roughness: 1,
+    color: def.skyTheme === 'sunset' ? 0xfed7aa : 0xffffff,
+    roughness: 0.95,
     transparent: true,
-    opacity: 0.32,
+    opacity: 0.72,
   });
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    const dist = 16 + (i % 3) * 4;
+    const dist = 22 + (i % 3) * 5;
     const cloud = new THREE.Mesh(sharedGeo.sphere, cloudMat);
-    cloud.scale.set(3.5 + (i % 2) * 1.6, 1.1, 2.4);
-    cloud.position.set(Math.cos(a) * dist, -5.5 - (i % 3) * 1.5, Math.sin(a) * dist);
+    cloud.scale.set(4.5 + (i % 2) * 1.8, 1.3, 2.8);
+    cloud.position.set(Math.cos(a) * dist, -5.5 + (i % 3) * 2.2, Math.sin(a) * dist);
     group.add(cloud);
   }
 

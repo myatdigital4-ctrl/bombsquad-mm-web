@@ -5,6 +5,7 @@ import {
   GameMode,
   OnslaughtPreset,
   PLAYABLE_CHARACTERS,
+  QualityTier,
 } from './game/constants';
 import { BombSquadEngine, HudSnapshot, MatchResult } from './game/engine';
 import { sound } from './game/audio';
@@ -43,7 +44,10 @@ const joystickZone = document.getElementById('joystick-zone') as HTMLDivElement;
 const joystickKnob = document.getElementById('joystick-knob') as HTMLDivElement;
 
 const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
+const btnQuality = document.getElementById('btn-quality') as HTMLButtonElement;
+const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
 const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
+const btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
 const btnLeaderboard = document.getElementById('btn-leaderboard') as HTMLButtonElement;
 const btnHelp = document.getElementById('btn-help') as HTMLButtonElement;
 const btnAuth = document.getElementById('btn-auth') as HTMLButtonElement;
@@ -140,7 +144,10 @@ const engine = new BombSquadEngine(canvas, {
 function renderHud(hud: HudSnapshot): void {
   hudScore.textContent = hud.score.toLocaleString();
   hudWaveLabel.textContent = hud.waveLabel;
-  hudWave.textContent = hud.waveLabel === t('survived') ? `${hud.wave}s` : String(hud.wave);
+  hudWave.textContent =
+    hud.waveLabel === t('survived') || hud.waveLabel === t('flagTimer')
+      ? `${hud.wave}s`
+      : String(hud.wave);
   hudHpBar.style.width = `${hud.hpPct}%`;
   hudShieldBar.style.width = `${hud.shieldPct}%`;
   hudBombIcon.textContent = hud.bombIcon;
@@ -170,6 +177,7 @@ function spawnFloatingPopup(x: number, y: number, text: string, color = '#ffd166
 }
 
 async function handleMatchEnd(result: MatchResult): Promise<void> {
+  document.body.classList.remove('playing');
   hudStats.classList.add('hidden');
   btnPause.classList.add('hidden');
   touchControls.classList.add('hidden');
@@ -242,6 +250,7 @@ function launchCurrentSelection(): void {
   if (resultDialog.open) resultDialog.close();
   if (pauseDialog.open) pauseDialog.close();
   menuOverlay.classList.add('hidden');
+  document.body.classList.add('playing');
   hudStats.classList.remove('hidden');
   btnPause.classList.remove('hidden');
 
@@ -254,6 +263,7 @@ function launchCurrentSelection(): void {
 function showMainMenu(): void {
   if (pauseDialog.open) pauseDialog.close();
   if (resultDialog.open) resultDialog.close();
+  document.body.classList.remove('playing');
   engine.returnToMenu();
   hudStats.classList.add('hidden');
   btnPause.classList.add('hidden');
@@ -325,7 +335,7 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Language & Sound Toggles
+// Language, Quality, Music, Sound & Fullscreen Toggles
 btnLang.addEventListener('click', () => {
   const next = getLang() === 'my' ? 'en' : 'my';
   setLang(next);
@@ -334,9 +344,32 @@ btnLang.addEventListener('click', () => {
   refreshAccountLabels();
 });
 
+const qualityCycle: QualityTier[] = ['high', 'medium', 'low'];
+const qualityLabels: Record<QualityTier, string> = { high: 'HD', medium: 'MD', low: 'LD' };
+btnQuality.addEventListener('click', () => {
+  const idx = qualityCycle.indexOf(engine.getQuality());
+  const next = qualityCycle[(idx + 1) % qualityCycle.length];
+  engine.setQuality(next);
+  btnQuality.textContent = qualityLabels[next];
+});
+
+btnMusic.addEventListener('click', () => {
+  sound.unlock();
+  sound.setMusicEnabled(!sound.musicEnabled);
+  btnMusic.textContent = sound.musicEnabled ? '🎵' : '🔕';
+});
+
 btnSound.addEventListener('click', () => {
-  sound.enabled = !sound.enabled;
-  btnSound.textContent = sound.enabled ? '🔊' : '🔇';
+  sound.sfxEnabled = !sound.sfxEnabled;
+  btnSound.textContent = sound.sfxEnabled ? '🔊' : '🔇';
+});
+
+btnFullscreen.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    void document.documentElement.requestFullscreen?.();
+  } else {
+    void document.exitFullscreen?.();
+  }
 });
 
 btnHelp.addEventListener('click', () => {
@@ -546,8 +579,8 @@ async function loadLeaderboardRows(mode: GameMode): Promise<void> {
     const meta = document.createElement('span');
     meta.className = 'lb-meta';
     meta.textContent =
-      mode === 'meteor_shower'
-        ? `${entry.wave}s`
+      mode === 'meteor_shower' || mode === 'king_of_the_hill'
+        ? `${entry.wave}s • ${entry.kills} KO`
         : `${t('wave')} ${entry.wave} • ${entry.kills} KO`;
 
     const scoreEl = document.createElement('span');

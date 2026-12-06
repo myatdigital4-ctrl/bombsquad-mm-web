@@ -61,19 +61,28 @@
         </div>
 
         <div class="top-actions">
-          <button type="button" id="btn-lang" class="icon-btn" title="Language">
+          <button type="button" id="btn-lang" class="icon-btn menu-only-btn" title="Language">
             မြန်မာ
+          </button>
+          <button type="button" id="btn-quality" class="icon-btn menu-only-btn" title="Graphics Quality">
+            HD
+          </button>
+          <button type="button" id="btn-music" class="icon-btn" aria-label="Music toggle" title="တေးဂီတ">
+            🎵
           </button>
           <button type="button" id="btn-sound" class="icon-btn" aria-label="Sound toggle" title="အသံ">
             🔊
           </button>
-          <button type="button" id="btn-leaderboard" class="pill-btn">
+          <button type="button" id="btn-fullscreen" class="icon-btn" aria-label="Fullscreen" title="မျက်နှာပြင်အပြည့်">
+            ⛶
+          </button>
+          <button type="button" id="btn-leaderboard" class="pill-btn menu-only-btn">
             🏆 <span data-i18n="leaderboard">အဆင့်ဇယား</span>
           </button>
-          <button type="button" id="btn-help" class="icon-btn" aria-label="Controls" title="ကစားနည်း">
+          <button type="button" id="btn-help" class="icon-btn menu-only-btn" aria-label="Controls" title="ကစားနည်း">
             ❓
           </button>
-          <button type="button" id="btn-auth" class="pill-btn primary-pill">
+          <button type="button" id="btn-auth" class="pill-btn primary-pill menu-only-btn">
             👤 <span id="auth-btn-label" data-i18n="signIn">ဝင်ရောက်ရန်</span>
           </button>
           <button type="button" id="btn-pause" class="icon-btn hidden" aria-label="Pause" title="ခဏရပ်">
@@ -123,6 +132,13 @@
                   <div>
                     <strong data-i18n="modeMeteor">ကြယ်မိုးဗုံးရှောင် (Meteor Shower)</strong>
                     <small data-i18n="modeMeteorDesc">Rampage • မိုးပေါ်ကျဗုံးများ ရှောင်တိမ်းပါ</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card" data-mode="king_of_the_hill">
+                  <span class="mode-emoji">🚩</span>
+                  <div>
+                    <strong data-i18n="modeKoth">တောင်ကုန်းဘုရင် (King of the Hill)</strong>
+                    <small data-i18n="modeKothDesc">Doom Shroom • အလံကွင်းကို ၃၀ စက္ကန့် ထိန်းသိမ်းပါ</small>
                   </div>
                 </button>
               </div>
@@ -258,6 +274,7 @@
         <button type="button" class="lb-tab active" data-lb-mode="onslaught" data-i18n="modeOnslaughtShort">ရန်သူလှိုင်း</button>
         <button type="button" class="lb-tab" data-lb-mode="last_stand" data-i18n="modeLastStandShort">နောက်ဆုံးခံတပ်</button>
         <button type="button" class="lb-tab" data-lb-mode="meteor_shower" data-i18n="modeMeteorShort">ကြယ်မိုးဗုံး</button>
+        <button type="button" class="lb-tab" data-lb-mode="king_of_the_hill" data-i18n="modeKothShort">တောင်ကုန်းဘုရင်</button>
       </div>
       <div id="leaderboard-list" class="lb-list">
         <p class="lb-empty" data-i18n="loading">ခဏစောင့်ပါ...</p>

@@ -1,17 +1,21 @@
 /**
- * Authentic BombSquad 1.8.11 gameplay constants ported from MIT-licensed
+ * Authentic BombSquad 1.8.11 gameplay & visual constants ported from MIT-licensed
  * Ballistica Python modules extracted from BombSquad_1.8.11_APKPure.xapk:
  * - bascenev1lib/actor/bomb.py
  * - bascenev1lib/actor/powerupbox.py
  * - bascenev1lib/actor/spazbot.py
+ * - bascenev1lib/actor/spazappearance.py
  * - bascenev1lib/game/onslaught.py
  * - bascenev1lib/game/thelaststand.py
  * - bascenev1lib/game/meteorshower.py
+ * - bascenev1lib/game/kingofthehill.py
+ * - bascenev1lib/maps.py
  */
 
-export type GameMode = 'onslaught' | 'last_stand' | 'meteor_shower';
+export type GameMode = 'onslaught' | 'last_stand' | 'meteor_shower' | 'king_of_the_hill';
 export type OnslaughtPreset = 'training' | 'rookie' | 'pro' | 'uber' | 'endless';
 export type ArenaId = 'doom_shroom' | 'courtyard' | 'rampage';
+export type QualityTier = 'low' | 'medium' | 'high';
 export type BombType = 'normal' | 'ice' | 'sticky' | 'impact' | 'land_mine' | 'tnt';
 export type PowerupType =
   | 'triple_bombs'
@@ -26,7 +30,7 @@ export type PowerupType =
 
 export interface BombSpec {
   type: BombType;
-  fuseTime: number | null; // seconds; null for land_mine/tnt
+  fuseTime: number | null;
   blastRadius: number;
   magnitude: number;
   damage: number;
@@ -40,17 +44,17 @@ export const BOMB_SPECS: Record<BombType, BombSpec> = {
   normal: {
     type: 'normal',
     fuseTime: 3.0,
-    blastRadius: 2.35,
+    blastRadius: 2.4,
     magnitude: 2000,
     damage: 48,
     color: 0x262938,
-    accentColor: 0xff6b35,
+    accentColor: 0xff7b29,
     icon: '💣',
   },
   ice: {
     type: 'ice',
     fuseTime: 3.0,
-    blastRadius: 2.35 * 1.2, // bomb.py: *= 1.2
+    blastRadius: 2.4 * 1.2, // bomb.py: *= 1.2
     magnitude: 2000 * 0.5, // bomb.py: *= 0.5
     damage: 26,
     color: 0x38bdf8,
@@ -60,29 +64,29 @@ export const BOMB_SPECS: Record<BombType, BombSpec> = {
   sticky: {
     type: 'sticky',
     fuseTime: 3.0,
-    blastRadius: 2.35,
+    blastRadius: 2.4,
     magnitude: 2000,
     damage: 46,
     color: 0x22c55e,
-    accentColor: 0xbef264,
+    accentColor: 0xd9f99d,
     icon: '🟢',
   },
   impact: {
     type: 'impact',
-    fuseTime: 20.0, // arms after 0.2s, explodes on contact
-    blastRadius: 2.35 * 0.78, // bomb.py: *= 0.7 (slightly generous for 3D web feel)
+    fuseTime: 20.0,
+    blastRadius: 2.4 * 0.78, // bomb.py: *= 0.7
     magnitude: 2000,
     damage: 44,
     color: 0x64748b,
-    accentColor: 0xff3b30,
+    accentColor: 0xff2d20,
     icon: '💥',
   },
   land_mine: {
     type: 'land_mine',
     fuseTime: null,
-    blastRadius: 2.35 * 0.8, // bomb.py: *= 0.7
+    blastRadius: 2.4 * 0.82,
     magnitude: 2000 * 2.5, // bomb.py: *= 2.5
-    damage: 65,
+    damage: 66,
     color: 0x0f766e,
     accentColor: 0xff2d55,
     icon: '🔺',
@@ -90,21 +94,20 @@ export const BOMB_SPECS: Record<BombType, BombSpec> = {
   tnt: {
     type: 'tnt',
     fuseTime: null,
-    blastRadius: 2.35 * 1.45, // bomb.py: *= 1.45
+    blastRadius: 2.4 * 1.45, // bomb.py: *= 1.45
     magnitude: 2000 * 2.0, // bomb.py: *= 2.0
-    damage: 95,
+    damage: 98,
     color: 0xd97706,
     accentColor: 0xef4444,
     icon: '🧨',
   },
 };
 
-// Direct from powerupbox.py: DEFAULT_POWERUP_INTERVAL = 8.0
+// Direct from powerupbox.py
 export const DEFAULT_POWERUP_INTERVAL = 8.0;
 export const POWERUP_FLASH_TIME = DEFAULT_POWERUP_INTERVAL - 2.5;
 export const POWERUP_EXPIRE_TIME = DEFAULT_POWERUP_INTERVAL - 1.0;
 
-// Ballistica default powerup distribution weights
 export const POWERUP_DISTRIBUTION: Array<[PowerupType, number]> = [
   ['triple_bombs', 3],
   ['ice_bombs', 3],
@@ -121,7 +124,7 @@ export const POWERUP_COLORS: Record<PowerupType, { bg: number; emoji: string }> 
   triple_bombs: { bg: 0xf97316, emoji: '💣' },
   punch: { bg: 0xef4444, emoji: '🥊' },
   ice_bombs: { bg: 0x38bdf8, emoji: '❄️' },
-  impact_bombs: { bg: 0x94a3b8, emoji: '💥' },
+  impact_bombs: { bg: 0x64748b, emoji: '💥' },
   land_mines: { bg: 0x14b8a6, emoji: '🔺' },
   sticky_bombs: { bg: 0x22c55e, emoji: '🟢' },
   shield: { bg: 0x6366f1, emoji: '🛡️' },
@@ -136,64 +139,19 @@ export interface CharacterDef {
   emoji: string;
   color: number;
   highlight: number;
-  style: 'spaz' | 'kronk' | 'zoe' | 'mel' | 'ninja' | 'pirate';
+  style: 'spaz' | 'kronk' | 'zoe' | 'mel' | 'ninja' | 'pirate' | 'bear' | 'frosty';
 }
 
+// Authentic characters from spazappearance.py
 export const PLAYABLE_CHARACTERS: CharacterDef[] = [
-  {
-    id: 'spaz',
-    name: 'Spaz',
-    nameMm: 'စပတ်ဇ်',
-    emoji: '😎',
-    color: 0x2563eb,
-    highlight: 0x38bdf8,
-    style: 'spaz',
-  },
-  {
-    id: 'kronk',
-    name: 'Kronk',
-    nameMm: 'ခရွန့်',
-    emoji: '🐻',
-    color: 0xb45309,
-    highlight: 0xfbbf24,
-    style: 'kronk',
-  },
-  {
-    id: 'zoe',
-    name: 'Zoe',
-    nameMm: 'ဇိုအီ',
-    emoji: '⚡',
-    color: 0xdb2777,
-    highlight: 0xf472b6,
-    style: 'zoe',
-  },
-  {
-    id: 'mel',
-    name: 'Mel',
-    nameMm: 'မဲလ်',
-    emoji: '👨‍🍳',
-    color: 0x16a34a,
-    highlight: 0x86efac,
-    style: 'mel',
-  },
-  {
-    id: 'ninja',
-    name: 'Snake Shadow',
-    nameMm: 'နင်ဂျာ',
-    emoji: '🥷',
-    color: 0x1e293b,
-    highlight: 0xa855f7,
-    style: 'ninja',
-  },
-  {
-    id: 'pirate',
-    name: 'Jack Morgan',
-    nameMm: 'ပင်လယ်ဓားပြ',
-    emoji: '🏴‍☠️',
-    color: 0xdc2626,
-    highlight: 0xfde047,
-    style: 'pirate',
-  },
+  { id: 'spaz', name: 'Spaz', nameMm: 'စပတ်ဇ်', emoji: '😎', color: 0x2563eb, highlight: 0xff5b45, style: 'spaz' },
+  { id: 'kronk', name: 'Kronk', nameMm: 'ခရွန့်', emoji: '🪓', color: 0x6b7f5e, highlight: 0xf59e0b, style: 'kronk' },
+  { id: 'zoe', name: 'Zoe', nameMm: 'ဇိုအီ', emoji: '⚡', color: 0xdb2777, highlight: 0x4ade80, style: 'zoe' },
+  { id: 'mel', name: 'Mel', nameMm: 'မဲလ်', emoji: '👨‍🍳', color: 0xf8fafc, highlight: 0x16a34a, style: 'mel' },
+  { id: 'ninja', name: 'Snake Shadow', nameMm: 'နင်ဂျာ', emoji: '🥷', color: 0x1e293b, highlight: 0x38bdf8, style: 'ninja' },
+  { id: 'pirate', name: 'Jack Morgan', nameMm: 'ဓားပြ', emoji: '🏴‍☠️', color: 0xdc2626, highlight: 0xfde047, style: 'pirate' },
+  { id: 'bear', name: 'Bernard', nameMm: 'ဝက်ဝံ', emoji: '🐻', color: 0x7c4a26, highlight: 0xd97706, style: 'bear' },
+  { id: 'frosty', name: 'Frosty', nameMm: 'နှင်းလူသား', emoji: '⛄', color: 0xf1f5f9, highlight: 0x38bdf8, style: 'frosty' },
 ];
 
 export type BotArchetypeId =
@@ -234,8 +192,7 @@ export interface BotArchetype {
   pointsMult: number;
 }
 
-// Colors directly from spazbot.py: LITE (yellow), DEFAULT (grey), PRO (red)
-const LITE_COLOR = 0xeab308;
+const LITE_COLOR = 0xfacc15;
 const LITE_HI = 0xf472b6;
 const DEF_COLOR = 0x71717a;
 const DEF_HI = 0x22c55e;
@@ -244,304 +201,94 @@ const PRO_HI = 0x7f1d1d;
 
 export const BOT_ARCHETYPES: Record<BotArchetypeId, BotArchetype> = {
   BomberBotLite: {
-    id: 'BomberBotLite',
-    nameMm: 'ဗုံးပစ်တပ်သား (အပျော့)',
-    style: 'spaz',
-    color: LITE_COLOR,
-    highlight: LITE_HI,
-    hp: 75,
-    speed: 3.1,
-    run: false,
-    punchiness: 0.2,
-    throwiness: 0.45,
-    throwRate: 0.7,
-    throwDistMin: 4.5,
-    throwDistMax: 9.0,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 1,
+    id: 'BomberBotLite', nameMm: 'ဗုံးပစ်တပ်သား', style: 'spaz',
+    color: LITE_COLOR, highlight: LITE_HI, hp: 75, speed: 3.2, run: false,
+    punchiness: 0.2, throwiness: 0.45, throwRate: 0.7, throwDistMin: 4.5, throwDistMax: 9.0,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: false, pointsMult: 1,
   },
   BomberBot: {
-    id: 'BomberBot',
-    nameMm: 'ဗုံးပစ်တပ်သား',
-    style: 'spaz',
-    color: DEF_COLOR,
-    highlight: DEF_HI,
-    hp: 95,
-    speed: 3.6,
-    run: false,
-    punchiness: 0.3,
-    throwiness: 0.7,
-    throwRate: 1.0,
-    throwDistMin: 4.5,
-    throwDistMax: 9.5,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 1,
+    id: 'BomberBot', nameMm: 'ဗုံးပစ်သမား', style: 'spaz',
+    color: DEF_COLOR, highlight: DEF_HI, hp: 95, speed: 3.7, run: false,
+    punchiness: 0.3, throwiness: 0.7, throwRate: 1.0, throwDistMin: 4.5, throwDistMax: 9.5,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: false, pointsMult: 1,
   },
   BomberBotPro: {
-    id: 'BomberBotPro',
-    nameMm: 'ပရို ဗုံးပစ်သမား',
-    style: 'spaz',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 115,
-    speed: 4.7,
-    run: true,
-    punchiness: 0.7,
-    throwiness: 0.85,
-    throwRate: 1.3,
-    throwDistMin: 4.5,
-    throwDistMax: 10.0,
-    bombType: 'normal',
-    boxingGloves: true,
-    shield: false,
-    startCursed: false,
-    pointsMult: 2,
+    id: 'BomberBotPro', nameMm: 'ပရိုဗုံးသမား', style: 'spaz',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 115, speed: 4.7, run: true,
+    punchiness: 0.7, throwiness: 0.85, throwRate: 1.3, throwDistMin: 4.5, throwDistMax: 10.0,
+    bombType: 'normal', boxingGloves: true, shield: false, startCursed: false, pointsMult: 2,
   },
   BomberBotProShielded: {
-    id: 'BomberBotProShielded',
-    nameMm: 'ဒိုင်းကာ ပရိုဗုံးသမား',
-    style: 'spaz',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 115,
-    speed: 4.7,
-    run: true,
-    punchiness: 0.7,
-    throwiness: 0.85,
-    throwRate: 1.3,
-    throwDistMin: 4.5,
-    throwDistMax: 10.0,
-    bombType: 'normal',
-    boxingGloves: true,
-    shield: true,
-    startCursed: false,
-    pointsMult: 3,
+    id: 'BomberBotProShielded', nameMm: 'ဒိုင်းကာပရို', style: 'spaz',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 115, speed: 4.7, run: true,
+    punchiness: 0.7, throwiness: 0.85, throwRate: 1.3, throwDistMin: 4.5, throwDistMax: 10.0,
+    bombType: 'normal', boxingGloves: true, shield: true, startCursed: false, pointsMult: 3,
   },
   BrawlerBotLite: {
-    id: 'BrawlerBotLite',
-    nameMm: 'လက်သီးသမား (အပျော့)',
-    style: 'kronk',
-    color: LITE_COLOR,
-    highlight: LITE_HI,
-    hp: 85,
-    speed: 3.3,
-    run: false,
-    punchiness: 0.35,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 1,
+    id: 'BrawlerBotLite', nameMm: 'လက်သီးသမား', style: 'kronk',
+    color: LITE_COLOR, highlight: LITE_HI, hp: 85, speed: 3.4, run: false,
+    punchiness: 0.35, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: false, pointsMult: 1,
   },
   BrawlerBot: {
-    id: 'BrawlerBot',
-    nameMm: 'လက်သီးသမား',
-    style: 'kronk',
-    color: DEF_COLOR,
-    highlight: DEF_HI,
-    hp: 105,
-    speed: 4.0,
-    run: false,
-    punchiness: 0.9,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 1,
+    id: 'BrawlerBot', nameMm: 'ခရွန့်လက်သီး', style: 'kronk',
+    color: DEF_COLOR, highlight: DEF_HI, hp: 105, speed: 4.1, run: false,
+    punchiness: 0.9, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: false, pointsMult: 1,
   },
   BrawlerBotPro: {
-    id: 'BrawlerBotPro',
-    nameMm: 'ပရို လက်သီးသမား',
-    style: 'kronk',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 125,
-    speed: 4.9,
-    run: true,
-    punchiness: 0.95,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: true,
-    shield: false,
-    startCursed: false,
-    pointsMult: 2,
+    id: 'BrawlerBotPro', nameMm: 'ပရိုခရွန့်', style: 'kronk',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 125, speed: 4.9, run: true,
+    punchiness: 0.95, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: true, shield: false, startCursed: false, pointsMult: 2,
   },
   BrawlerBotProShielded: {
-    id: 'BrawlerBotProShielded',
-    nameMm: 'ဒိုင်းကာ လက်သီးသမား',
-    style: 'kronk',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 125,
-    speed: 4.9,
-    run: true,
-    punchiness: 0.95,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: true,
-    shield: true,
-    startCursed: false,
-    pointsMult: 3,
+    id: 'BrawlerBotProShielded', nameMm: 'ဒိုင်းကာခရွန့်', style: 'kronk',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 125, speed: 4.9, run: true,
+    punchiness: 0.95, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: true, shield: true, startCursed: false, pointsMult: 3,
   },
   ChargerBot: {
-    id: 'ChargerBot',
-    nameMm: 'နင်ဂျာ ပြေးတိုက်သမား',
-    style: 'ninja',
-    color: 0x334155,
-    highlight: 0x38bdf8,
-    hp: 95,
-    speed: 5.8,
-    run: true,
-    punchiness: 1.0,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 2,
+    id: 'ChargerBot', nameMm: 'နင်ဂျာ', style: 'ninja',
+    color: 0x1e293b, highlight: 0x38bdf8, hp: 95, speed: 5.8, run: true,
+    punchiness: 1.0, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: false, pointsMult: 2,
   },
   ChargerBotProShielded: {
-    id: 'ChargerBotProShielded',
-    nameMm: 'ဒိုင်းကာ ပရိုနင်ဂျာ',
-    style: 'ninja',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 115,
-    speed: 6.2,
-    run: true,
-    punchiness: 1.0,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: true,
-    shield: true,
-    startCursed: false,
-    pointsMult: 4,
+    id: 'ChargerBotProShielded', nameMm: 'ပရိုနင်ဂျာ', style: 'ninja',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 115, speed: 6.2, run: true,
+    punchiness: 1.0, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: true, shield: true, startCursed: false, pointsMult: 4,
   },
   TriggerBot: {
-    id: 'TriggerBot',
-    nameMm: 'ထိပေါက်ဗုံးသမား',
-    style: 'zoe',
-    color: 0x64748b,
-    highlight: 0xf43f5e,
-    hp: 90,
-    speed: 3.2,
-    run: false,
-    punchiness: 0.75,
-    throwiness: 0.75,
-    throwRate: 1.0,
-    throwDistMin: 3.5,
-    throwDistMax: 7.5,
-    bombType: 'impact',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 2,
+    id: 'TriggerBot', nameMm: 'ထိပေါက်ဗုံးသမား', style: 'zoe',
+    color: 0x64748b, highlight: 0xf43f5e, hp: 90, speed: 3.3, run: false,
+    punchiness: 0.75, throwiness: 0.75, throwRate: 1.0, throwDistMin: 3.5, throwDistMax: 7.5,
+    bombType: 'impact', boxingGloves: false, shield: false, startCursed: false, pointsMult: 2,
   },
   TriggerBotPro: {
-    id: 'TriggerBotPro',
-    nameMm: 'ပရို ထိပေါက်ဗုံးသမား',
-    style: 'zoe',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 110,
-    speed: 4.8,
-    run: true,
-    punchiness: 0.9,
-    throwiness: 0.9,
-    throwRate: 1.3,
-    throwDistMin: 3.5,
-    throwDistMax: 8.5,
-    bombType: 'impact',
-    boxingGloves: true,
-    shield: false,
-    startCursed: false,
-    pointsMult: 3,
+    id: 'TriggerBotPro', nameMm: 'ပရိုထိပေါက်', style: 'zoe',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 110, speed: 4.8, run: true,
+    punchiness: 0.9, throwiness: 0.9, throwRate: 1.3, throwDistMin: 3.5, throwDistMax: 8.5,
+    bombType: 'impact', boxingGloves: true, shield: false, startCursed: false, pointsMult: 3,
   },
   TriggerBotProShielded: {
-    id: 'TriggerBotProShielded',
-    nameMm: 'ဒိုင်းကာ ထိပေါက်သမား',
-    style: 'zoe',
-    color: PRO_COLOR,
-    highlight: PRO_HI,
-    hp: 110,
-    speed: 4.8,
-    run: true,
-    punchiness: 0.9,
-    throwiness: 0.9,
-    throwRate: 1.3,
-    throwDistMin: 3.5,
-    throwDistMax: 8.5,
-    bombType: 'impact',
-    boxingGloves: true,
-    shield: true,
-    startCursed: false,
-    pointsMult: 4,
+    id: 'TriggerBotProShielded', nameMm: 'ဒိုင်းကာထိပေါက်', style: 'zoe',
+    color: PRO_COLOR, highlight: PRO_HI, hp: 110, speed: 4.8, run: true,
+    punchiness: 0.9, throwiness: 0.9, throwRate: 1.3, throwDistMin: 3.5, throwDistMax: 8.5,
+    bombType: 'impact', boxingGloves: true, shield: true, startCursed: false, pointsMult: 4,
   },
   StickyBot: {
-    id: 'StickyBot',
-    nameMm: 'ကပ်ဗုံးရူး',
-    style: 'mel',
-    color: 0x15803d,
-    highlight: 0xa3e635,
-    hp: 100,
-    speed: 5.0,
-    run: true,
-    punchiness: 0.9,
-    throwiness: 1.0,
-    throwRate: 1.7,
-    throwDistMin: 1.5,
-    throwDistMax: 6.5,
-    bombType: 'sticky',
-    boxingGloves: false,
-    shield: false,
-    startCursed: false,
-    pointsMult: 3,
+    id: 'StickyBot', nameMm: 'ကပ်ဗုံးစားဖိုမှူး', style: 'mel',
+    color: 0xf8fafc, highlight: 0x22c55e, hp: 100, speed: 5.0, run: true,
+    punchiness: 0.9, throwiness: 1.0, throwRate: 1.7, throwDistMin: 1.5, throwDistMax: 6.5,
+    bombType: 'sticky', boxingGloves: false, shield: false, startCursed: false, pointsMult: 3,
   },
   ExplodeyBot: {
-    id: 'ExplodeyBot',
-    nameMm: 'ကျိန်စာပေါက်ကွဲသမား',
-    style: 'pirate',
-    color: 0x9333ea,
-    highlight: 0xfde047,
-    hp: 85,
-    speed: 5.7,
-    run: true,
-    punchiness: 0.8,
-    throwiness: 0,
-    throwRate: 0,
-    throwDistMin: 99,
-    throwDistMax: 99,
-    bombType: 'normal',
-    boxingGloves: false,
-    shield: false,
-    startCursed: true,
-    pointsMult: 4,
+    id: 'ExplodeyBot', nameMm: 'ကျိန်စာဓားပြ', style: 'pirate',
+    color: 0x9333ea, highlight: 0xfde047, hp: 85, speed: 5.7, run: true,
+    punchiness: 0.8, throwiness: 0, throwRate: 0, throwDistMin: 99, throwDistMax: 99,
+    bombType: 'normal', boxingGloves: false, shield: false, startCursed: true, pointsMult: 4,
   },
 };
 
@@ -551,25 +298,30 @@ export interface ArenaDef {
   shape: 'circle' | 'rect';
   radiusX: number;
   radiusZ: number;
-  topColor: number;
-  rimColor: number;
-  cliffColor: number;
+  skyTheme: 'alpine' | 'castle' | 'sunset';
+  fogColor: number;
+  sunColor: number;
+  hemiSky: number;
+  hemiGround: number;
   hasTnt: boolean;
   tntPos: [number, number];
 }
 
+// Lighting tints directly inspired by maps.py (DoomShroom, Courtyard, Rampage)
 export const ARENAS: Record<ArenaId, ArenaDef> = {
   doom_shroom: {
     id: 'doom_shroom',
     nameMm: 'Doom Shroom မှိုကျွန်း',
     shape: 'circle',
-    radiusX: 10.5,
+    radiusX: 10.6,
     radiusZ: 8.6,
-    topColor: 0x4f9d53,
-    rimColor: 0xc05621,
-    cliffColor: 0x6b3e26,
+    skyTheme: 'alpine',
+    fogColor: 0x8cd9d2,
+    sunColor: 0xfff8e1,
+    hemiSky: 0xd8f8ff,
+    hemiGround: 0x4e8c5b,
     hasTnt: true,
-    tntPos: [0, -1.8],
+    tntPos: [0, -2.0],
   },
   courtyard: {
     id: 'courtyard',
@@ -577,9 +329,11 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     shape: 'rect',
     radiusX: 10.8,
     radiusZ: 7.4,
-    topColor: 0x7c8598,
-    rimColor: 0x475569,
-    cliffColor: 0x334155,
+    skyTheme: 'castle',
+    fogColor: 0xa6c4e0,
+    sunColor: 0xfff3d1,
+    hemiSky: 0xe2f0ff,
+    hemiGround: 0x7c7468,
     hasTnt: true,
     tntPos: [0, 2.2],
   },
@@ -588,16 +342,17 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     nameMm: 'Rampage တောင်စောင်းကွင်း',
     shape: 'rect',
     radiusX: 11.2,
-    radiusZ: 5.2,
-    topColor: 0x8b5e3c,
-    rimColor: 0xb91c1c,
-    cliffColor: 0x451a03,
+    radiusZ: 5.3,
+    skyTheme: 'sunset',
+    fogColor: 0xd98a6c,
+    sunColor: 0xffd59e,
+    hemiSky: 0xffd9b3,
+    hemiGround: 0x6b3522,
     hasTnt: true,
     tntPos: [0, -1.5],
   },
 };
 
-// Onslaught wave tables adapted directly from onslaught.py presets
 export const ONSLAUGHT_WAVES: Record<Exclude<OnslaughtPreset, 'endless'>, BotArchetypeId[][]> = {
   training: [
     ['BomberBotLite', 'BomberBotLite'],
@@ -633,7 +388,6 @@ export const ONSLAUGHT_WAVES: Record<Exclude<OnslaughtPreset, 'endless'>, BotArc
   ],
 };
 
-// Direct from thelaststand.py: [spawnrate, increase, dincrease]
 export const LAST_STAND_SPAWN_TABLE: Array<{
   type: BotArchetypeId;
   spawnrate: number;
