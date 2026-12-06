@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="my">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>BombSquad MM — 3D ဗုံးပစ်တိုက်ပွဲ | Myat Digital</title>
+    <meta
+      name="description"
+      content="BombSquad 1.8.11 စတိုင် မြန်မာ 3D Web ဂိမ်း — Browser ထဲမှာ တိုက်ရိုက်ကစားပြီး Myat Digital Supabase Leaderboard မှာ ယှဉ်ပြိုင်ပါ။"
+    />
+    <meta name="theme-color" content="#120d26" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Noto+Sans+Myanmar:wght@400;600;700;800&family=Outfit:wght@500;700;800;900&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Fullscreen 3D WebGL Arena Canvas -->
+      <canvas id="game-canvas" aria-label="BombSquad MM 3D Arena"></canvas>
+
+      <!-- Floating 3D-to-2D Combat Popups Layer -->
+      <div id="popup-layer" aria-hidden="true"></div>
+
+      <!-- Top Navigation / HUD Bar -->
+      <header class="top-bar">
+        <div class="brand-cluster">
+          <div class="brand-badge">💣</div>
+          <div class="brand-text">
+            <span class="brand-title">BOMBSQUAD <span class="accent">MM</span></span>
+            <span class="brand-sub" data-i18n="brandSub">3D ဗုံးပစ်တိုက်ပွဲ</span>
+          </div>
+        </div>
+
+        <!-- Live Match HUD (visible while playing) -->
+        <div id="hud-stats" class="hud-stats hidden" aria-live="polite">
+          <div class="hud-pill score-pill">
+            <span class="hud-label" data-i18n="score">ရမှတ်</span>
+            <strong id="hud-score">0</strong>
+          </div>
+          <div class="hud-pill wave-pill">
+            <span class="hud-label" id="hud-wave-label" data-i18n="wave">လှိုင်း</span>
+            <strong id="hud-wave">1</strong>
+          </div>
+          <div class="hud-pill hp-pill">
+            <span class="hud-label" data-i18n="health">အသက်</span>
+            <div class="hp-track">
+              <div id="hud-hp-bar" class="hp-fill" style="width: 100%"></div>
+              <div id="hud-shield-bar" class="shield-fill" style="width: 0%"></div>
+            </div>
+          </div>
+          <div class="hud-pill power-pill" id="hud-power-pill">
+            <span id="hud-bomb-icon">💣</span>
+            <strong id="hud-bomb-info">×1</strong>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <button type="button" id="btn-lang" class="icon-btn" title="Language">
+            မြန်မာ
+          </button>
+          <button type="button" id="btn-sound" class="icon-btn" aria-label="Sound toggle" title="အသံ">
+            🔊
+          </button>
+          <button type="button" id="btn-leaderboard" class="pill-btn">
+            🏆 <span data-i18n="leaderboard">အဆင့်ဇယား</span>
+          </button>
+          <button type="button" id="btn-help" class="icon-btn" aria-label="Controls" title="ကစားနည်း">
+            ❓
+          </button>
+          <button type="button" id="btn-auth" class="pill-btn primary-pill">
+            👤 <span id="auth-btn-label" data-i18n="signIn">ဝင်ရောက်ရန်</span>
+          </button>
+          <button type="button" id="btn-pause" class="icon-btn hidden" aria-label="Pause" title="ခဏရပ်">
+            ⏸
+          </button>
+        </div>
+      </header>
+
+      <!-- Wave / Banner Toast Overlay -->
+      <div id="banner-overlay" class="banner-overlay hidden" aria-live="assertive">
+        <div id="banner-title" class="banner-title"></div>
+        <div id="banner-sub" class="banner-sub"></div>
+      </div>
+
+      <!-- Main Menu Overlay (Lobby over live rotating 3D arena) -->
+      <main id="menu-overlay" class="menu-overlay">
+        <section class="menu-card">
+          <div class="menu-hero">
+            <span class="version-chip">BombSquad 1.8.11 Logic Port • Myat Digital</span>
+            <h1 class="hero-title" data-i18n="heroTitle">ဗုံးပစ်တိုက်ပွဲ 3D</h1>
+            <p class="hero-desc" data-i18n="heroDesc">
+              Doom Shroom၊ Courtyard နဲ့ Rampage ကွင်းတွေပေါ်မှာ ရန်သူလှိုင်းတွေကို ဗုံးပစ်၊ လက်သီးထိုး၊ ကိုင်မြှောက်လွှင့်ပစ်ပြီး Supabase အဆင့်ဇယား ထိပ်ဆုံးတက်ပါ။
+            </p>
+          </div>
+
+          <div class="menu-grid">
+            <!-- Game Mode Selector -->
+            <div class="panel-block">
+              <h2 class="block-title" data-i18n="selectMode">ကစားမည့်မုဒ် ရွေးချယ်ပါ</h2>
+              <div class="mode-cards" id="mode-selector">
+                <button type="button" class="mode-card active" data-mode="onslaught">
+                  <span class="mode-emoji">🔥</span>
+                  <div>
+                    <strong data-i18n="modeOnslaught">ရန်သူလှိုင်းစစ်ပွဲ (Onslaught)</strong>
+                    <small data-i18n="modeOnslaughtDesc">Doom Shroom & Courtyard • Wave + Boss Bots</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card" data-mode="last_stand">
+                  <span class="mode-emoji">⚡</span>
+                  <div>
+                    <strong data-i18n="modeLastStand">နောက်ဆုံးခံတပ် (The Last Stand)</strong>
+                    <small data-i18n="modeLastStandDesc">Rampage • Epic Slow-Motion Survival</small>
+                  </div>
+                </button>
+                <button type="button" class="mode-card" data-mode="meteor_shower">
+                  <span class="mode-emoji">☄️</span>
+                  <div>
+                    <strong data-i18n="modeMeteor">ကြယ်မိုးဗုံးရှောင် (Meteor Shower)</strong>
+                    <small data-i18n="modeMeteorDesc">Rampage • မိုးပေါ်ကျဗုံးများ ရှောင်တိမ်းပါ</small>
+                  </div>
+                </button>
+              </div>
+
+              <!-- Onslaught Preset Selector -->
+              <div id="preset-row" class="preset-row">
+                <span class="preset-label" data-i18n="difficulty">အဆင့်:</span>
+                <div class="preset-pills" id="preset-selector">
+                  <button type="button" class="preset-pill active" data-preset="training" data-i18n="presetTraining">လေ့ကျင့်ရေး</button>
+                  <button type="button" class="preset-pill" data-preset="rookie" data-i18n="presetRookie">အခြေခံ</button>
+                  <button type="button" class="preset-pill" data-preset="pro" data-i18n="presetPro">ပရို</button>
+                  <button type="button" class="preset-pill" data-preset="uber" data-i18n="presetUber">အထူးခက်</button>
+                  <button type="button" class="preset-pill" data-preset="endless" data-i18n="presetEndless">အဆုံးမဲ့</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Character Selector -->
+            <div class="panel-block">
+              <h2 class="block-title" data-i18n="selectCharacter">ဇာတ်ကောင် ရွေးချယ်ပါ</h2>
+              <div class="char-grid" id="char-selector"></div>
+              <div class="account-strip" id="menu-account-strip">
+                <span id="menu-account-status" data-i18n="guestHint">ဧည့်သည်အဖြစ် ကစားနိုင်ပါတယ် — ရမှတ်သိမ်းဖို့ အကောင့်ဝင်ပါ။</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-footer">
+            <button type="button" id="btn-play" class="play-btn">
+              ▶ <span data-i18n="playNow">အခုပဲ စတင်ကစားမယ်</span>
+            </button>
+            <div class="quick-controls-bar">
+              <span><kbd>WASD</kbd> <em data-i18n="ctrlMove">ရွေ့</em></span>
+              <span><kbd>Shift</kbd> <em data-i18n="ctrlRun">ပြေး</em></span>
+              <span><kbd>Space</kbd> <em data-i18n="ctrlBomb">ဗုံးပစ်</em></span>
+              <span><kbd>F</kbd> <em data-i18n="ctrlPunch">ထိုး</em></span>
+              <span><kbd>E</kbd> <em data-i18n="ctrlJump">ခုန်</em></span>
+              <span><kbd>G</kbd> <em data-i18n="ctrlGrab">ကိုင်/လွှင့်</em></span>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- Mobile / Touch On-Screen Controls (BombSquad Diamond Layout) -->
+      <div id="touch-controls" class="touch-controls hidden" aria-label="Touch Controls">
+        <div id="joystick-zone" class="joystick-zone">
+          <div class="joystick-base">
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+        </div>
+        <div class="action-pad">
+          <button type="button" class="act-btn act-jump" data-action="jump" aria-label="Jump">
+            <span>⬆</span><small data-i18n="ctrlJump">ခုန်</small>
+          </button>
+          <button type="button" class="act-btn act-punch" data-action="punch" aria-label="Punch">
+            <span>🥊</span><small data-i18n="ctrlPunch">ထိုး</small>
+          </button>
+          <button type="button" class="act-btn act-bomb" data-action="bomb" aria-label="Bomb">
+            <span>💣</span><small data-i18n="ctrlBomb">ဗုံး</small>
+          </button>
+          <button type="button" class="act-btn act-grab" data-action="grab" aria-label="Grab">
+            <span>✋</span><small data-i18n="ctrlGrab">ကိုင်</small>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Native Modal Dialog: Supabase Auth & Profile -->
+    <dialog id="auth-dialog" class="game-dialog" closedby="any" aria-labelledby="auth-dialog-title">
+      <div class="dialog-header">
+        <h1 id="auth-dialog-title" data-i18n="authTitle">Myat Digital အကောင့်</h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+
+      <!-- Logged-out View -->
+      <div id="auth-logged-out">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab active" data-auth-tab="login" data-i18n="loginTab">ဝင်ရောက်မည်</button>
+          <button type="button" class="auth-tab" data-auth-tab="signup" data-i18n="signupTab">အကောင့်အသစ်ဖွင့်မည်</button>
+        </div>
+        <form id="auth-form" class="dialog-form">
+          <label id="display-name-field" class="field hidden">
+            <span data-i18n="displayNameLabel">ကစားသမား နာမည်</span>
+            <input type="text" id="auth-display-name" maxlength="32" autocomplete="nickname" placeholder="ဥပမာ — MgBombMM" />
+          </label>
+          <label class="field">
+            <span data-i18n="emailLabel">အီးမေးလ် (Email)</span>
+            <input type="email" id="auth-email" required autofocus autocomplete="email" placeholder="you@example.com" />
+          </label>
+          <label class="field">
+            <span data-i18n="passwordLabel">စကားဝှက် (Password)</span>
+            <input type="password" id="auth-password" required minlength="6" autocomplete="current-password" placeholder="••••••" />
+          </label>
+          <p id="auth-message" class="form-msg" role="status" aria-live="polite"></p>
+          <button type="submit" id="auth-submit-btn" class="primary-btn full-width" data-i18n="loginTab">ဝင်ရောက်မည်</button>
+        </form>
+      </div>
+
+      <!-- Logged-in Profile View -->
+      <div id="auth-logged-in" class="hidden">
+        <div class="profile-summary">
+          <div class="profile-avatar">🎮</div>
+          <div>
+            <strong id="profile-name-display">-</strong>
+            <small id="profile-email-display">-</small>
+          </div>
+        </div>
+        <form id="profile-form" class="dialog-form">
+          <label class="field">
+            <span data-i18n="displayNameLabel">ကစားသမား နာမည် ပြင်ဆင်ရန်</span>
+            <input type="text" id="profile-name-input" required maxlength="32" />
+          </label>
+          <p id="profile-message" class="form-msg" role="status" aria-live="polite"></p>
+          <div class="dialog-actions">
+            <button type="submit" class="primary-btn" data-i18n="saveProfile">သိမ်းဆည်းမည်</button>
+            <button type="button" id="btn-logout" class="danger-btn" data-i18n="signOut">အကောင့်ထွက်မည်</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Global Leaderboard -->
+    <dialog id="leaderboard-dialog" class="game-dialog wide-dialog" closedby="any" aria-labelledby="lb-dialog-title">
+      <div class="dialog-header">
+        <h1 id="lb-dialog-title">🏆 <span data-i18n="leaderboardTitle">Supabase အဆင့်ဇယား</span></h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+      <div class="lb-tabs" id="lb-mode-tabs">
+        <button type="button" class="lb-tab active" data-lb-mode="onslaught" data-i18n="modeOnslaughtShort">ရန်သူလှိုင်း</button>
+        <button type="button" class="lb-tab" data-lb-mode="last_stand" data-i18n="modeLastStandShort">နောက်ဆုံးခံတပ်</button>
+        <button type="button" class="lb-tab" data-lb-mode="meteor_shower" data-i18n="modeMeteorShort">ကြယ်မိုးဗုံး</button>
+      </div>
+      <div id="leaderboard-list" class="lb-list">
+        <p class="lb-empty" data-i18n="loading">ခဏစောင့်ပါ...</p>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Controls & BombSquad Powerups Guide -->
+    <dialog id="help-dialog" class="game-dialog wide-dialog" closedby="any" aria-labelledby="help-dialog-title">
+      <div class="dialog-header">
+        <h1 id="help-dialog-title">❓ <span data-i18n="helpTitle">ကစားနည်းနှင့် ဗုံးအမျိုးအစားများ</span></h1>
+        <form method="dialog">
+          <button type="submit" class="close-btn" aria-label="ပိတ်ရန်">✕</button>
+        </form>
+      </div>
+      <div class="help-content">
+        <div class="help-section">
+          <h2 data-i18n="controlsHeading">ထိန်းချုပ်ခလုတ်များ</h2>
+          <ul class="help-list">
+            <li><kbd>W A S D</kbd> / <kbd>↑ ↓ ← →</kbd> — <span data-i18n="helpMove">လှုပ်ရှားရန် (ဖုန်းတွင် ဘယ်ဘက် Joystick)</span></li>
+            <li><kbd>Shift</kbd> — <span data-i18n="helpRun">ပြေးရန် (ပြေးပြီး ဗုံးပစ်/လက်သီးထိုးပါက အားပိုပြင်း!)</span></li>
+            <li><kbd>Space</kbd> / <kbd>J</kbd> — <span data-i18n="helpBomb">ဗုံးထုတ်/ပစ်ရန် (ခဏကိုင်ထားပြီး ပစ်ရင် ပေါက်ကွဲချိန်တို — Cooking!)</span></li>
+            <li><kbd>F</kbd> / <kbd>X</kbd> — <span data-i18n="helpPunch">လက်သီးထိုးရန် (ရန်သူမူးသွားစေပြီး ချောက်ထဲတွန်းချနိုင်)</span></li>
+            <li><kbd>E</kbd> / <kbd>C</kbd> — <span data-i18n="helpJump">ခုန်ရန်</span></li>
+            <li><kbd>G</kbd> / <kbd>V</kbd> — <span data-i18n="helpGrab">ဗုံး / TNT / ရန်သူကို ကိုင်မြှောက်ပြီး လွှင့်ပစ်ရန်</span></li>
+          </ul>
+        </div>
+        <div class="help-section">
+          <h2 data-i18n="powerupsHeading">Power-up သေတ္တာများ (APK 1.8.11 Rules)</h2>
+          <div class="powerup-grid">
+            <div class="pu-item"><span>💣×3</span><strong data-i18n="puTriple">ဗုံး ၃ လုံး</strong></div>
+            <div class="pu-item"><span>❄️</span><strong data-i18n="puIce">ရေခဲဗုံး (ခဲစေ)</strong></div>
+            <div class="pu-item"><span>🟢</span><strong data-i18n="puSticky">ကပ်ဗုံး</strong></div>
+            <div class="pu-item"><span>💥</span><strong data-i18n="puImpact">ထိပေါက်ဗုံး</strong></div>
+            <div class="pu-item"><span>🔺</span><strong data-i18n="puMine">မြေမြှုပ်မိုင်း</strong></div>
+            <div class="pu-item"><span>🥊</span><strong data-i18n="puPunch">လက်ဝှေ့အိတ်</strong></div>
+            <div class="pu-item"><span>🛡️</span><strong data-i18n="puShield">အကာအကွယ်</strong></div>
+            <div class="pu-item"><span>❤️</span><strong data-i18n="puHealth">သွေးအပြည့်</strong></div>
+            <div class="pu-item"><span>💀</span><strong data-i18n="puCurse">ကျိန်စာ (၅ စက္ကန့်!)</strong></div>
+          </div>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Pause Menu -->
+    <dialog id="pause-dialog" class="game-dialog" closedby="closerequest" aria-labelledby="pause-dialog-title">
+      <div class="dialog-header">
+        <h1 id="pause-dialog-title" data-i18n="pausedTitle">ခဏရပ်ထားသည်</h1>
+      </div>
+      <div class="dialog-stack">
+        <button type="button" id="btn-resume" class="primary-btn full-width" autofocus data-i18n="resume">ဆက်ကစားမည်</button>
+        <button type="button" id="btn-restart" class="secondary-btn full-width" data-i18n="restart">ပြန်စမည်</button>
+        <button type="button" id="btn-exit-menu" class="danger-btn full-width" data-i18n="backToMenu">ပင်မမီနူးသို့ ပြန်မည်</button>
+      </div>
+    </dialog>
+
+    <!-- Native Modal Dialog: Match Result (Victory / Game Over) -->
+    <dialog id="result-dialog" class="game-dialog" closedby="none" aria-labelledby="result-dialog-title">
+      <div class="result-badge" id="result-emoji">🏆</div>
+      <h1 id="result-dialog-title" class="result-title">အနိုင်ရရှိပါပြီ!</h1>
+      <p id="result-subtitle" class="result-sub"></p>
+      <div class="result-stats">
+        <div class="stat-box">
+          <span data-i18n="finalScore">စုစုပေါင်းရမှတ်</span>
+          <strong id="res-score">0</strong>
+        </div>
+        <div class="stat-box">
+          <span data-i18n="waveReached">ရောက်ရှိလှိုင်း</span>
+          <strong id="res-wave">1</strong>
+        </div>
+        <div class="stat-box">
+          <span data-i18n="enemiesDefeated">အနိုင်ယူမှု</span>
+          <strong id="res-kills">0</strong>
+        </div>
+      </div>
+      <p id="result-sync-status" class="sync-status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="btn-play-again" class="primary-btn" autofocus data-i18n="playAgain">ထပ်ကစားမည်</button>
+        <button type="button" id="btn-result-lb" class="secondary-btn" data-i18n="leaderboard">အဆင့်ဇယား</button>
+        <button type="button" id="btn-result-menu" class="secondary-btn" data-i18n="backToMenu">မီနူး</button>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
